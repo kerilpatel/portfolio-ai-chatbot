@@ -162,6 +162,18 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       29 rows were being graded against the rate-limit message.
 - [ ] Add the Promptfoo eval run to CI - needs Azure credentials as repo
       secrets and a filled-in golden dataset first.
+- [ ] Make the eval provider send `history`, so the six rows in
+      `eval/followup-dataset.csv` can actually run. The golden dataset is
+      single-turn, so the follow-up path added on 2026-11-26 is invisible to
+      the eval - the same blind spot the corpus had before the retrieval rows
+      were added. The obstacle is specific: `history` has to reach the
+      endpoint as a JSON array, and an object `body` in the provider config
+      appears to substitute variables as escaped strings, which the endpoint
+      rejects with 400 before the model is called - so every row would fail
+      for a reason unrelated to the answer. Promptfoo is not installed and
+      the suite cannot run without credentials, so this could not be settled
+      by trying it; resolve it when the credentials exist. Meanwhile the rows
+      are pinned by unit tests rather than left unreferenced.
 - [x] Write the system prompt (`src/lib/system-prompt.ts`) — scoping + grounding.
 - [x] Real `about-me` content, taken from the portfolio site's own source so
       the two cannot drift. Moved the cacheable prefix from ~350-465 tokens to

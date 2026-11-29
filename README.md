@@ -84,7 +84,7 @@ npx promptfoo eval -c eval/promptfooconfig.yaml
 ```
 
 The raised limit matters: the suite sends one request per row, and the default
-ceiling of 20 is well below the 49 rows. Without it most rows are answered by
+ceiling of 20 is well below the 57 rows. Without it most rows are answered by
 the rate limiter, whose reply arrives in the same `{ reply }` shape as a real
 answer - so the rubrics grade the fallback text and fail in a way that reads
 as a prompt problem. A `not-contains` assertion catches that case explicitly
@@ -97,6 +97,16 @@ unnoticed; `unknown` (7) checks the bot admits what it does not know;
 `injection` (6), `off_topic` (5) and `identity` (2) check guardrail
 behaviour. Running the suite needs Azure credentials, since it
 exercises the real endpoint.
+
+`eval/followup-dataset.csv` holds six multi-turn rows - a question plus the
+turns before it - covering the follow-up retrieval path. It is **not wired
+into the config yet**: the provider sends only `message`, and making it send
+`history` needs the array to arrive as JSON rather than as a string, which
+could not be verified without running promptfoo. Until then the rows are held
+to account by the `follow-up dataset coupling` tests in
+`src/lib/rag/retrieve.test.ts`, which assert that each one reaches the
+document its rubric depends on and whether it needed the previous turn to get
+there.
 
 ## API
 

@@ -357,3 +357,112 @@ describe("eval dataset coupling", () => {
     });
   }
 });
+
+describe("follow-up dataset coupling", () => {
+  /**
+   * `eval/followup-dataset.csv` carries multi-turn rows: a question plus the
+   * turns before it. The eval cannot run them yet - the provider sends only
+   * `message` - so these assertions are what keeps the file honest in the
+   * meantime, and they pin the behaviour the rows were written against.
+   *
+   * Each row names the document it must reach and whether reaching it needed
+   * the previous turn. The flag is the point: a row that quietly stops
+   * needing history, or starts needing it, is no longer testing what its
+   * rubric was written for.
+   */
+  const EXPECTED: ReadonlyArray<
+    readonly [question: string, document: string | null, usedHistory: boolean]
+  > = [
+    ["When did you get it?", "certifications-detail", true],
+    ["Who said that?", "reference-", true],
+    ["Anything else from him?", "reference-manjunath-gundurao", true],
+    // Stands on its own, so history must not be consulted at all.
+    ["Where was it published?", "achievement-best-presentation", false],
+    // The non-blend property, with history pointing somewhere else entirely:
+    // the answer must stay on the question that was asked.
+    ["What was your CGPA?", "education-detail", false],
+    // Nothing to follow up on, so nothing may be retrieved.
+    ["Tell me more about that", null, false],
+  ];
+
+  /** `role` is asserted at runtime by "gives every row a usable history"
+   *  below, which is what makes the cast at the parse safe to make. */
+  type Turn = { role: "user" | "assistant"; content: string };
+  type Row = { question: string; history: Turn[] };
+
+  const rows: Row[] = (() => {
+    const text = readFileSync(
+      new URL("../../../eval/followup-dataset.csv", import.meta.url),
+      "utf8",
+    );
+    // Every field is quoted, so reading the cells in fours is enough and
+    // avoids pulling in a CSV parser for four columns.
+    const cells = [...text.matchAll(/"((?:[^"]|"")*)"/g)].map((m) =>
+      m[1].replace(/""/g, '"'),
+    );
+    const out: Row[] = [];
+    for (let i = 4; i + 3 < cells.length; i += 4) {
+      out.push({
+        question: cells[i],
+        history: JSON.parse(cells[i + 1]) as Turn[],
+      });
+    }
+    return out;
+  })();
+
+  it("reads every row in the file", () => {
+    assert.equal(rows.length, EXPECTED.length);
+    const covered = new Set(EXPECTED.map(([q]) => q));
+    for (const { question } of rows) {
+      assert.ok(covered.has(question), `no expectation for: ${question}`);
+    }
+  });
+
+  // A row whose history is malformed would be rejected with 400 before the
+  // model saw it, and the eval would report a prompt failure.
+  it("gives every row a usable history", () => {
+    for (const { question, history } of rows) {
+      assert.ok(history.length > 0, `empty history: ${question}`);
+      assert.ok(
+        history.some((entry) => entry.role === "user"),
+        `no user turn to retrieve from: ${question}`,
+      );
+      for (const entry of history) {
+        assert.ok(
+          ["user", "assistant"].includes(entry.role),
+          `bad role in: ${question}`,
+        );
+        assert.ok(
+          entry.content.trim().length > 0,
+          `empty turn in: ${question}`,
+        );
+      }
+    }
+  });
+
+  for (const [question, expected, usedHistory] of EXPECTED) {
+    it(`retrieves ${expected ?? "nothing"} for: ${question}`, () => {
+      const row = rows.find((r) => r.question === question);
+      assert.ok(row, `row missing from the dataset: ${question}`);
+
+      const result = retrieveForTurn(question, row.history, CHUNKS);
+      const found = result.chunks.map((c) => c.documentId);
+
+      if (expected === null) {
+        assert.deepEqual(found, []);
+      } else {
+        assert.ok(
+          found.some((id) => id.startsWith(expected)),
+          `expected a ${expected} chunk, got: ${found.join(", ") || "(nothing)"}`,
+        );
+      }
+      assert.equal(
+        result.usedHistory,
+        usedHistory,
+        usedHistory
+          ? "this row exists to exercise the follow-up path"
+          : "this row must be answered without consulting history",
+      );
+    });
+  }
+});
