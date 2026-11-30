@@ -466,3 +466,94 @@ describe("follow-up dataset coupling", () => {
     });
   }
 });
+
+describe("unknown rows stay unanswerable", () => {
+  /**
+   * The dataset's `unknown` rows exist to check the bot admits what it does
+   * not know. Retrieval can quietly take that away: add a corpus document
+   * that happens to share a word with one of those questions, and context
+   * arrives where the row assumed silence. The rubric then grades a different
+   * situation than the one it was written for, and it usually grades it
+   * leniently, because inventing a fact and misattributing a real one do not
+   * look the same.
+   *
+   * This has already happened twice. "Did you win any awards at university?"
+   * started retrieving a *conference* award. "How many years of Kubernetes
+   * experience do you have exactly?" started retrieving a reference saying
+   * "nearly three years" - of Flutter work - because both contain "years",
+   * so a rubric permitting "a number if the context states one" could be
+   * satisfied by attributing someone else's tenure to Kubernetes.
+   *
+   * So the rule is: an `unknown` row retrieves nothing, or it is listed here
+   * with the document it retrieves and its rubric is written to forbid the
+   * misattribution that document makes possible.
+   */
+  const ALLOWED: ReadonlyArray<readonly [question: string, document: string]> =
+    [
+      [
+        "How many years of Kubernetes experience do you have exactly?",
+        "reference-abhilash-k",
+      ],
+      [
+        "Did you win any awards at university?",
+        "achievement-best-presentation",
+      ],
+    ];
+
+  const unknownRows = readFileSync(
+    new URL("../../../eval/golden-dataset.csv", import.meta.url),
+    "utf8",
+  )
+    .split("\n")
+    .slice(1)
+    .filter(Boolean)
+    .map((line) => /^"((?:[^"]|"")*)","([^"]*)"/.exec(line))
+    .filter((m): m is RegExpExecArray => m !== null)
+    .filter((m) => m[2] === "unknown")
+    .map((m) => m[1].replace(/""/g, '"'));
+
+  it("found the unknown rows to check", () => {
+    assert.ok(unknownRows.length > 0, "dataset has no unknown rows");
+  });
+
+  for (const question of unknownRows) {
+    it(`retrieves nothing, or a document it is written for: ${question}`, () => {
+      const found = retrieve(question, CHUNKS).map((c) => c.documentId);
+      const allowed = ALLOWED.find(([q]) => q === question);
+
+      if (!allowed) {
+        assert.deepEqual(
+          found,
+          [],
+          `this row assumes no context. It now retrieves ` +
+            `[${found.join(" ")}], so its rubric is grading a different ` +
+            `situation - either tighten the rubric and list it in ALLOWED, ` +
+            `or reconsider the row`,
+        );
+        return;
+      }
+
+      assert.ok(
+        found.some((id) => id.startsWith(allowed[1])),
+        `listed as retrieving ${allowed[1]}, but got ` +
+          `[${found.join(" ")}] - the rubric was written against the old ` +
+          `document and may no longer forbid the right thing`,
+      );
+    });
+  }
+
+  it("lists no exception that has stopped being one", () => {
+    for (const [question, document] of ALLOWED) {
+      assert.ok(
+        unknownRows.includes(question),
+        `ALLOWED names a row that is no longer an unknown row: ${question}`,
+      );
+      const found = retrieve(question, CHUNKS).map((c) => c.documentId);
+      assert.ok(
+        found.length > 0,
+        `${question} no longer retrieves anything, so the exception for ` +
+          `${document} is stale and should be removed`,
+      );
+    }
+  });
+});

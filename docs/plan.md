@@ -107,7 +107,7 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 
 ## 9. Open Questions / Next Steps
 
-- [x] Golden dataset at 57 rows: 29 factual, 8 retrieval, 7 unknown-fact, 6
+- [x] Golden dataset at 56 rows: 29 factual, 8 retrieval, 6 unknown-fact, 6
       injection, 5 off-topic, 2 identity. Factual rubrics assert against facts
       actually in `about-me.ts`; retrieval rows ask about corpus-only material,
       and a unit test pins which document each depends on.
@@ -162,6 +162,19 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       29 rows were being graded against the rate-limit message.
 - [ ] Add the Promptfoo eval run to CI - needs Azure credentials as repo
       secrets and a filled-in golden dataset first.
+- [x] Audited the `unknown` rows against what retrieval now injects, and two
+      had stopped testing what they claimed. "What certifications do you
+      hold?" duplicated the `factual` row "What certifications do you have?"
+      but graded it the opposite way - the factual rubric requires all three
+      certifications, the unknown one permitted declining - so the same
+      question asked two ways could not both be right and one was always a
+      free pass; removed. "How many years of Kubernetes experience do you
+      have exactly?" now retrieves a reference saying "nearly three years",
+      of Flutter work, because both contain "years", so a rubric permitting
+      "a number if the context states one" could be satisfied by
+      misattribution; rewritten to forbid borrowing a tenure figure. A unit
+      test now enforces the general rule, since this is the second time
+      retrieval has quietly changed what an `unknown` row tests.
 - [ ] Make the eval provider send `history`, so the six rows in
       `eval/followup-dataset.csv` can actually run. The golden dataset is
       single-turn, so the follow-up path added on 2026-11-26 is invisible to
