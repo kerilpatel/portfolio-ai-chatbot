@@ -41,13 +41,28 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
   - High payoff for a personal portfolio since most visitors ask a small set of recurring questions.
 - **Prompt caching:**
   - Use Azure OpenAI prompt caching so the system prompt + "About Me" context block isn't re-billed on every call - only new user question tokens cost full price.
-  - **Not yet eligible.** Caching only applies to a prefix of at least 1024
-    tokens. The system prompt plus the placeholder "About Me" measures ~1400
-    characters, roughly 350-465 tokens, so caching cannot engage at all today
-    and `cachedTokens` in the request log stays empty - which reads as caching
-    being broken rather than never having applied. Real `about-me` content plus
-    retrieved context should clear the threshold. Check with
-    `npm run prompt:size`.
+  - **Not eligible - measured, 77 tokens short.** The stable prefix is exactly
+    947 tokens (`npm run prompt:size`, o200k_base). The earlier figure of
+    "~1002-1335, borderline" came from assuming 3-4 characters per token; this
+    prose runs 4.23, and the error was large enough to put the answer on the
+    wrong side of the threshold. So `cachedTokens` reads 0 today, and will
+    until the stable prefix clears 1024 - roughly 326 more characters.
+  - The two Azure requirements are not interchangeable, and only one of them
+    binds here. The 1024-token *minimum* applies to the whole request, which
+    this service clears easily: the context block alone runs to 1600
+    characters. The *identical-prefix* rule applies to the first 1024 tokens,
+    and the only byte-identical span across calls is `SYSTEM_PROMPT` - the
+    route appends `contextBlock(retrieved)` after it, chosen per question. With
+    a 947-token prompt the last 77 tokens of the protected window are drawn
+    from that varying block, so every request misses. A check that only counted
+    total request size would report this as eligible.
+  - Closing the gap means real content, not filler: padding is billed as input
+    on every request to buy a discount on the same padding. Filling in
+    `about-me.ts` or growing the corpus is the path.
+  - Once eligible, `cachedTokens` is predictable rather than merely non-zero -
+    hits round down to 128-token boundaries on GPT-5.5 and earlier, so the
+    script prints the figure the log should show. That makes the log line
+    checkable instead of just reassuring.
   - Verified against Microsoft Learn: the 1024-token floor holds, and the
     first 1024 tokens must also be identical between calls - so every prompt
     or content edit makes the next call a miss. On GPT-5.6+ there are also
@@ -190,7 +205,7 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [x] Write the system prompt (`src/lib/system-prompt.ts`) — scoping + grounding.
 - [x] Real `about-me` content, taken from the portfolio site's own source so
       the two cannot drift. Moved the cacheable prefix from ~350-465 tokens to
-      ~1002-1335, which is borderline against the 1024 floor.
+      a measured 947 - still short of the 1024 floor.
 - [ ] Set up Azure AI Content Safety on the Foundry deployment.
 - [ ] Set up cost/budget alerts in Azure.
 - [x] RAG corpus (`src/lib/rag/corpus.ts`), chunking (`chunk.ts`) and lexical
@@ -216,6 +231,20 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       on its own from one that only made sense in context. Assistant turns
       are excluded - reusing them would re-retrieve whatever the reply was
       built from and pin every later turn to it.
+- [x] Settled the prompt-caching question by measuring it. `prompt-size.mjs`
+      estimated tokens from a characters-per-token ratio and reported
+      "1002-1335, BORDERLINE, may or may not engage"; the real count is 947,
+      so the prompt cannot cache and the script was hedging about a question
+      that had an answer. Added `gpt-tokenizer` (dev-only, one script) and
+      encoded with o200k_base, which is exact rather than approximate here:
+      GPT-4o and newer use it, and Azure's docs say those are the only models
+      that support prompt caching at all, so a deployment needing cl100k_base
+      cannot cache whatever its prompt size. The script now measures the
+      *stable* prefix against 1024 rather than the request, which is the
+      requirement that actually binds, and predicts the `cachedTokens` figure
+      a warm request should log. Both verdict branches were exercised before
+      shipping - the eligible branch by padding the prompt past the floor -
+      because the wrong message was the one that had never run.
 - [ ] Add embedding-based retrieval alongside the lexical stage, for the
       hybrid approach section 3 asks for. Needs the search resource and an
       embedding deployment. Measured limit of the lexical stage, restated

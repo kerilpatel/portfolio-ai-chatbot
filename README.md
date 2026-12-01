@@ -72,9 +72,25 @@ model (o-series, GPT-5 reasoning family). Those reject `max_tokens` and
 npm run prompt:size
 ```
 
-Azure prompt caching only applies to a prefix of at least 1024 tokens. Run
-this after editing the system prompt or `about-me.ts` to see whether the
-cacheable prefix is large enough yet.
+Reports whether Azure prompt caching can engage, counting tokens with
+`gpt-tokenizer` (o200k_base) rather than estimating from characters. Run it
+after editing the system prompt or `about-me.ts`.
+
+Azure asks two things of a request and only one of them binds here. The
+1024-token *minimum* applies to the whole request, which this service always
+clears. The *identical-prefix* rule applies to the first 1024 tokens, and the
+only part that is byte-identical across calls is `SYSTEM_PROMPT` - the route
+appends the retrieved context after it, chosen per question. So the script
+measures the stable prefix, not the request: a check that counted total size
+would call this eligible when it is not.
+
+Currently **not eligible** - the prefix is 947 tokens, 77 short - so
+`cachedTokens` reads 0, and that is expected rather than a bug. The earlier
+character-ratio estimate said 1002-1335 and called it borderline; the ratio
+assumed 3-4 characters per token where this prose runs 4.23. Once the prefix
+clears the floor the script prints the `cachedTokens` figure a warm request
+should log, which is lower than the prefix on GPT-5.5 and earlier because
+hits round down to 128-token boundaries.
 
 ## Evals
 
