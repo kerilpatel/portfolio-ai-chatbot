@@ -72,7 +72,8 @@ http
       const parsed = JSON.parse(raw);
       wantsStream = parsed.stream === true;
       shouldFail = (parsed.messages ?? []).some(
-        (m) => typeof m.content === "string" && m.content.includes(FAIL_SENTINEL),
+        (m) =>
+          typeof m.content === "string" && m.content.includes(FAIL_SENTINEL),
       );
     } catch {
       // Treat an unparseable body as non-streaming; the route validates it.

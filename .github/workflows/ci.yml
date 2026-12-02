@@ -45,6 +45,12 @@ jobs:
 
       - run: npm test
 
+      # Retrieval quality as numbers rather than pass/fail, gated against
+      # committed baselines. The Promptfoo suite grades answers and needs a
+      # deployment and a key, so it cannot run here; whether the right
+      # document reaches the prompt needs no model and can.
+      - run: npm run eval:retrieval
+
       # No secrets needed: the Azure client is constructed per request, so a
       # build never touches the credentials.
       - run: npm run build

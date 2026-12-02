@@ -39,7 +39,10 @@
 import { encode } from "gpt-tokenizer/encoding/o200k_base";
 
 import { MAX_CONTEXT_CHARS } from "../src/lib/rag/retrieve.ts";
-import { SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION } from "../src/lib/system-prompt.ts";
+import {
+  SYSTEM_PROMPT,
+  SYSTEM_PROMPT_VERSION,
+} from "../src/lib/system-prompt.ts";
 
 /** Both the request minimum and the identical-prefix window. */
 const MIN_CACHEABLE_TOKENS = 1024;

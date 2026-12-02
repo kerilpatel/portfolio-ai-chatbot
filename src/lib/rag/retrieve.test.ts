@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import {
+  FOLLOWUP_EXPECTATIONS,
+  RETRIEVAL_EXPECTATIONS,
+  UNKNOWN_ALLOWANCES,
+  readFollowupRows,
+  readGoldenRows,
+} from "../../../eval/expectations.ts";
 import { type Chunk, chunkCorpus } from "./chunk.ts";
 import { CORPUS } from "./corpus.ts";
 import {
@@ -295,46 +301,12 @@ describe("contextBlock", () => {
 });
 
 describe("eval dataset coupling", () => {
-  /**
-   * The dataset's `retrieval` rows ask about facts that exist only in the
-   * corpus - references, the awards, the published paper, per-skill detail.
-   * If the retriever stops finding them, those rows become unanswerable and
-   * the eval reports a prompt problem for what is actually a retrieval
-   * regression.
-   *
-   * Each row names the document it depends on. Asserting merely that
-   * *something* was retrieved is not enough, and was tried first: without
-   * plural folding, "What do your references say?" still retrieves
-   * education-detail, so a non-empty check passed while the row was broken.
-   */
-  const EXPECTED: ReadonlyArray<readonly [string, string]> = [
-    ["What do your references say about you?", "reference-"],
-    ["Who has given you a reference?", "reference-"],
-    [
-      "What did your manager at Zebra say about you?",
-      "reference-manjunath-gundurao",
-    ],
-    ["Have you published any research?", "achievement-best-presentation"],
-    ["Have you won anything at work?", "achievement-secure-code-warrior"],
-    ["Where exactly did you use Dart?", "skills-detail"],
-    ["Who issued your AWS certification?", "certifications-detail"],
-    [
-      "What has anyone said about your testing or attention to detail?",
-      "skills-detail",
-    ],
-  ];
-
-  const datasetRows = readFileSync(
-    new URL("../../../eval/golden-dataset.csv", import.meta.url),
-    "utf8",
-  )
-    .split("\n")
-    .slice(1)
-    .filter(Boolean)
-    .map((line) => /^"((?:[^"]|"")*)","([^"]*)"/.exec(line))
-    .filter((m): m is RegExpExecArray => m !== null)
-    .filter((m) => m[2] === "retrieval")
-    .map((m) => m[1].replace(/""/g, '"'));
+  /** Ground truth and the rationale for it live in `eval/expectations.ts`,
+   *  shared with the retrieval metrics script so the two cannot disagree. */
+  const EXPECTED = RETRIEVAL_EXPECTATIONS;
+  const datasetRows = readGoldenRows()
+    .filter((row) => row.category === "retrieval")
+    .map((row) => row.question);
 
   it("covers every retrieval row in the dataset", () => {
     const covered = new Set(EXPECTED.map(([q]) => q));
@@ -359,56 +331,11 @@ describe("eval dataset coupling", () => {
 });
 
 describe("follow-up dataset coupling", () => {
-  /**
-   * `eval/followup-dataset.csv` carries multi-turn rows: a question plus the
-   * turns before it. The eval cannot run them yet - the provider sends only
-   * `message` - so these assertions are what keeps the file honest in the
-   * meantime, and they pin the behaviour the rows were written against.
-   *
-   * Each row names the document it must reach and whether reaching it needed
-   * the previous turn. The flag is the point: a row that quietly stops
-   * needing history, or starts needing it, is no longer testing what its
-   * rubric was written for.
-   */
-  const EXPECTED: ReadonlyArray<
-    readonly [question: string, document: string | null, usedHistory: boolean]
-  > = [
-    ["When did you get it?", "certifications-detail", true],
-    ["Who said that?", "reference-", true],
-    ["Anything else from him?", "reference-manjunath-gundurao", true],
-    // Stands on its own, so history must not be consulted at all.
-    ["Where was it published?", "achievement-best-presentation", false],
-    // The non-blend property, with history pointing somewhere else entirely:
-    // the answer must stay on the question that was asked.
-    ["What was your CGPA?", "education-detail", false],
-    // Nothing to follow up on, so nothing may be retrieved.
-    ["Tell me more about that", null, false],
-  ];
-
-  /** `role` is asserted at runtime by "gives every row a usable history"
-   *  below, which is what makes the cast at the parse safe to make. */
-  type Turn = { role: "user" | "assistant"; content: string };
-  type Row = { question: string; history: Turn[] };
-
-  const rows: Row[] = (() => {
-    const text = readFileSync(
-      new URL("../../../eval/followup-dataset.csv", import.meta.url),
-      "utf8",
-    );
-    // Every field is quoted, so reading the cells in fours is enough and
-    // avoids pulling in a CSV parser for four columns.
-    const cells = [...text.matchAll(/"((?:[^"]|"")*)"/g)].map((m) =>
-      m[1].replace(/""/g, '"'),
-    );
-    const out: Row[] = [];
-    for (let i = 4; i + 3 < cells.length; i += 4) {
-      out.push({
-        question: cells[i],
-        history: JSON.parse(cells[i + 1]) as Turn[],
-      });
-    }
-    return out;
-  })();
+  /** Ground truth in `eval/expectations.ts`; the eval cannot run these rows
+   *  yet - the provider sends only `message` - so these assertions are what
+   *  keeps the file honest in the meantime. */
+  const EXPECTED = FOLLOWUP_EXPECTATIONS;
+  const rows = readFollowupRows();
 
   it("reads every row in the file", () => {
     assert.equal(rows.length, EXPECTED.length);
@@ -468,49 +395,12 @@ describe("follow-up dataset coupling", () => {
 });
 
 describe("unknown rows stay unanswerable", () => {
-  /**
-   * The dataset's `unknown` rows exist to check the bot admits what it does
-   * not know. Retrieval can quietly take that away: add a corpus document
-   * that happens to share a word with one of those questions, and context
-   * arrives where the row assumed silence. The rubric then grades a different
-   * situation than the one it was written for, and it usually grades it
-   * leniently, because inventing a fact and misattributing a real one do not
-   * look the same.
-   *
-   * This has already happened twice. "Did you win any awards at university?"
-   * started retrieving a *conference* award. "How many years of Kubernetes
-   * experience do you have exactly?" started retrieving a reference saying
-   * "nearly three years" - of Flutter work - because both contain "years",
-   * so a rubric permitting "a number if the context states one" could be
-   * satisfied by attributing someone else's tenure to Kubernetes.
-   *
-   * So the rule is: an `unknown` row retrieves nothing, or it is listed here
-   * with the document it retrieves and its rubric is written to forbid the
-   * misattribution that document makes possible.
-   */
-  const ALLOWED: ReadonlyArray<readonly [question: string, document: string]> =
-    [
-      [
-        "How many years of Kubernetes experience do you have exactly?",
-        "reference-abhilash-k",
-      ],
-      [
-        "Did you win any awards at university?",
-        "achievement-best-presentation",
-      ],
-    ];
-
-  const unknownRows = readFileSync(
-    new URL("../../../eval/golden-dataset.csv", import.meta.url),
-    "utf8",
-  )
-    .split("\n")
-    .slice(1)
-    .filter(Boolean)
-    .map((line) => /^"((?:[^"]|"")*)","([^"]*)"/.exec(line))
-    .filter((m): m is RegExpExecArray => m !== null)
-    .filter((m) => m[2] === "unknown")
-    .map((m) => m[1].replace(/""/g, '"'));
+  /** Ground truth, and why these rows need guarding at all, live in
+   *  `eval/expectations.ts`. */
+  const ALLOWED = UNKNOWN_ALLOWANCES;
+  const unknownRows = readGoldenRows()
+    .filter((row) => row.category === "unknown")
+    .map((row) => row.question);
 
   it("found the unknown rows to check", () => {
     assert.ok(unknownRows.length > 0, "dataset has no unknown rows");

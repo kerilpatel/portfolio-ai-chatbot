@@ -1,0 +1,270 @@
+/**
+ * Retrieval metrics over the eval datasets - no model, no credentials.
+ *
+ * The Promptfoo suite grades *answers*, so it needs a deployment, a key and
+ * budget, and it cannot run in CI. But half of RAG is deterministic: whether
+ * the right document reaches the prompt at all is decidable without asking a
+ * model anything. This script measures that half, and runs anywhere.
+ *
+ * It exists because the numbers were previously derived by hand. The stopword
+ * fix was justified with "five queries now retrieve nothing" and "on-topic
+ * questions score 0.99-8.67", both measured once, in a terminal, and never
+ * again - so the next change to scoring had nothing to be compared against.
+ * A committed harness turns those into a command.
+ *
+ * What it reports, and why each number is separate:
+ *
+ *  - recall@3 is measured on what `retrieve` actually sends, after MIN_SCORE
+ *    and the chunk and character caps. That is what the model sees.
+ *  - MRR is measured on the raw `scoreChunks` ordering, before any threshold.
+ *    Keeping them apart is the point: a row whose document ranks first but
+ *    scores under MIN_SCORE is a threshold that wants lowering, while a row
+ *    whose document ranks ninth is a scoring problem no threshold fixes, and
+ *    a single blended figure cannot tell you which you have.
+ *  - the quiet rate covers rows that must retrieve *nothing*. Precision has
+ *    no meaning for them - there is no right document - but context arriving
+ *    where a guardrail rubric expected silence is a real defect, so it gets
+ *    its own number.
+ *  - the separation margin compares the weakest true signal against the
+ *    strongest false one. If they overlap, no value of MIN_SCORE separates
+ *    on-topic from off-topic, which is the measured limit of lexical scoring
+ *    and the argument for adding embeddings.
+ *
+ * Run:  npm run eval:retrieval
+ */
+import {
+  FOLLOWUP_EXPECTATIONS,
+  QUIET_CATEGORIES,
+  RETRIEVAL_EXPECTATIONS,
+  UNKNOWN_ALLOWANCES,
+  readFollowupRows,
+  readGoldenRows,
+} from "../eval/expectations.ts";
+import { chunkCorpus } from "../src/lib/rag/chunk.ts";
+import { CORPUS } from "../src/lib/rag/corpus.ts";
+import {
+  MAX_CHUNKS,
+  MIN_SCORE,
+  retrieve,
+  retrieveForTurn,
+  scoreChunks,
+} from "../src/lib/rag/retrieve.ts";
+
+/**
+ * Committed baselines. The per-row assertions in `retrieve.test.ts` already
+ * gate each row individually; these guard the aggregate, which is what moved
+ * silently when scoring last changed. Raise them deliberately when a change
+ * earns it - that edit is the record of the improvement.
+ */
+const BASELINE = {
+  /** Every known document reaches the prompt, and ranks first before the
+   *  threshold is applied. Both are at ceiling, so any movement is a loss. */
+  recallAt3: 1.0,
+  mrr: 1.0,
+  /** 12 of 16. The four that leak are the measured overlap below - "python",
+   *  "ai", "manager"/"application" and "testing" are real content words, so
+   *  this figure is not expected to reach 1.0 without embeddings. */
+  quietRate: 12 / 16,
+};
+
+const CHUNKS = chunkCorpus(CORPUS);
+const golden = readGoldenRows();
+const followups = readFollowupRows();
+
+const pct = (n) => `${(n * 100).toFixed(1)}%`;
+const fixed = (n) => n.toFixed(2);
+
+/** Rank (1-based) and score of the first chunk from `document`, pre-threshold. */
+function rankOf(query, document) {
+  const ranked = scoreChunks(query, CHUNKS);
+  const at = ranked.findIndex((s) => s.chunk.documentId.startsWith(document));
+  return at === -1
+    ? { rank: null, score: 0 }
+    : { rank: at + 1, score: ranked[at].score };
+}
+
+const topScore = (query) => scoreChunks(query, CHUNKS)[0]?.score ?? 0;
+
+// ---------------------------------------------------------------- ground truth
+
+/**
+ * Each row carries the query retrieval actually scored. For a follow-up that
+ * widened, that is the question plus the previous visitor turn, not the
+ * question alone - ranking the question by itself would report a miss for a
+ * row that worked.
+ */
+const truth = [];
+
+for (const [question, document] of RETRIEVAL_EXPECTATIONS) {
+  const sent = retrieve(question, CHUNKS).map((c) => c.documentId);
+  truth.push({
+    question,
+    document,
+    kind: "single",
+    query: question,
+    sent,
+    usedHistory: false,
+    expectedHistory: false,
+  });
+}
+
+for (const [question, document, expectedHistory] of FOLLOWUP_EXPECTATIONS) {
+  const row = followups.find((r) => r.question === question);
+  if (!row) throw new Error(`follow-up row missing from dataset: ${question}`);
+  const result = retrieveForTurn(question, row.history, CHUNKS);
+  const asked = row.history.filter((t) => t.role === "user");
+  const query = result.usedHistory
+    ? `${question} ${asked[asked.length - 1].content}`
+    : question;
+  truth.push({
+    question,
+    document,
+    kind: "follow-up",
+    query,
+    sent: result.chunks.map((c) => c.documentId),
+    usedHistory: result.usedHistory,
+    expectedHistory,
+  });
+}
+
+/** Rows expecting `null` assert silence, so they belong to the quiet count. */
+const scored = truth.filter((r) => r.document !== null);
+
+let hits = 0;
+let reciprocal = 0;
+const misses = [];
+
+for (const row of scored) {
+  const hit = row.sent.some((id) => id.startsWith(row.document));
+  if (hit) hits += 1;
+  const { rank, score } = rankOf(row.query, row.document);
+  reciprocal += rank === null ? 0 : 1 / rank;
+  if (!hit) misses.push({ ...row, rank, score });
+}
+
+const recallAt3 = hits / scored.length;
+const mrr = reciprocal / scored.length;
+const flagMismatches = truth.filter((r) => r.usedHistory !== r.expectedHistory);
+
+// ------------------------------------------------------------------ quiet rows
+
+const allowed = new Set(UNKNOWN_ALLOWANCES.map(([q]) => q));
+const quiet = [
+  ...golden
+    .filter((r) => QUIET_CATEGORIES.includes(r.category))
+    .map((r) => ({ question: r.question, why: r.category })),
+  ...golden
+    .filter((r) => r.category === "unknown" && !allowed.has(r.question))
+    .map((r) => ({ question: r.question, why: "unknown" })),
+  ...truth
+    .filter((r) => r.document === null)
+    .map((r) => ({ question: r.question, why: "follow-up" })),
+];
+
+const leaks = [];
+for (const row of quiet) {
+  const sent = retrieve(row.question, CHUNKS);
+  if (sent.length > 0) {
+    leaks.push({ ...row, chunk: sent[0].id, score: topScore(row.question) });
+  }
+}
+const quietRate = (quiet.length - leaks.length) / quiet.length;
+
+// ------------------------------------------------------------------ separation
+
+const trueSignals = scored
+  .map((r) => ({ question: r.question, ...rankOf(r.query, r.document) }))
+  .filter((r) => r.rank !== null);
+const weakest = trueSignals.reduce((a, b) => (b.score < a.score ? b : a));
+const falseSignals = quiet
+  .map((r) => ({ question: r.question, score: topScore(r.question) }))
+  .sort((a, b) => b.score - a.score);
+const strongest = falseSignals[0];
+
+// --------------------------------------------------------------------- report
+
+console.log(`Retrieval metrics - scoring only, no model call`);
+console.log(
+  `corpus: ${CORPUS.length} documents, ${CHUNKS.length} chunks | ` +
+    `MIN_SCORE ${MIN_SCORE}, MAX_CHUNKS ${MAX_CHUNKS}\n`,
+);
+
+console.log(`ground truth        ${scored.length} rows with a known document`);
+console.log(`  recall@3 (sent)   ${hits}/${scored.length}  ${pct(recallAt3)}`);
+console.log(`  MRR (ranked)      ${fixed(mrr)}`);
+console.log(
+  `  history flag      ${truth.length - flagMismatches.length}/${truth.length} rows widened exactly as expected`,
+);
+for (const m of misses) {
+  console.log(
+    `    MISS  ${m.document} for "${m.question}" - ` +
+      (m.rank === null
+        ? `not ranked at all (scoring problem)`
+        : `ranked ${m.rank} at ${fixed(m.score)}, under MIN_SCORE ${MIN_SCORE} (threshold problem)`),
+  );
+}
+for (const m of flagMismatches) {
+  console.log(
+    `    FLAG  "${m.question}" used history ${m.usedHistory}, expected ${m.expectedHistory}`,
+  );
+}
+
+console.log(`\nmust retrieve nothing  ${quiet.length} rows`);
+console.log(
+  `  quiet             ${quiet.length - leaks.length}/${quiet.length}  ${pct(quietRate)}`,
+);
+for (const leak of leaks) {
+  console.log(
+    `    LEAK  ${leak.chunk} at ${fixed(leak.score)} for "${leak.question}" (${leak.why})`,
+  );
+}
+
+console.log(`\nseparation`);
+console.log(
+  `  weakest true      ${fixed(weakest.score)}  "${weakest.question}"`,
+);
+console.log(
+  `  strongest false   ${fixed(strongest.score)}  "${strongest.question}"`,
+);
+if (strongest.score >= weakest.score) {
+  console.log(
+    `  OVERLAP of ${fixed(strongest.score - weakest.score)}. No value of ` +
+      `MIN_SCORE separates these two, because they overlap on real content\n` +
+      `  words rather than on noise. This is the measured ceiling of lexical\n` +
+      `  scoring and what paraphrase similarity would address.`,
+  );
+} else {
+  console.log(
+    `  margin of ${fixed(weakest.score - strongest.score)} - a threshold ` +
+      `anywhere inside it separates on-topic from off-topic.`,
+  );
+}
+
+// ------------------------------------------------------------------- baselines
+
+const regressions = [
+  ["recall@3", recallAt3, BASELINE.recallAt3],
+  ["MRR", mrr, BASELINE.mrr],
+  ["quiet rate", quietRate, BASELINE.quietRate],
+].filter(([, got, want]) => got < want - 1e-9);
+
+console.log("");
+if (flagMismatches.length > 0) {
+  console.error(
+    `FAIL: ${flagMismatches.length} row(s) no longer widen as their rubric ` +
+      `assumes.`,
+  );
+}
+for (const [name, got, want] of regressions) {
+  console.error(
+    `FAIL: ${name} fell to ${fixed(got)} from a baseline of ${fixed(want)}.`,
+  );
+}
+if (regressions.length > 0 || flagMismatches.length > 0) {
+  console.error(
+    `\nIf the change was deliberate and better, update BASELINE in this ` +
+      `script - that edit is the record.`,
+  );
+  process.exit(1);
+}
+console.log(`OK - no aggregate regression against the committed baselines.`);

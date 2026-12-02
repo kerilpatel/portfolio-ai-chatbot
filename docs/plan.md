@@ -48,9 +48,9 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
     wrong side of the threshold. So `cachedTokens` reads 0 today, and will
     until the stable prefix clears 1024 - roughly 326 more characters.
   - The two Azure requirements are not interchangeable, and only one of them
-    binds here. The 1024-token *minimum* applies to the whole request, which
+    binds here. The 1024-token _minimum_ applies to the whole request, which
     this service clears easily: the context block alone runs to 1600
-    characters. The *identical-prefix* rule applies to the first 1024 tokens,
+    characters. The _identical-prefix_ rule applies to the first 1024 tokens,
     and the only byte-identical span across calls is `SYSTEM_PROMPT` - the
     route appends `contextBlock(retrieved)` after it, chosen per question. With
     a 947-token prompt the last 77 tokens of the protected window are drawn
@@ -240,11 +240,35 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       GPT-4o and newer use it, and Azure's docs say those are the only models
       that support prompt caching at all, so a deployment needing cl100k_base
       cannot cache whatever its prompt size. The script now measures the
-      *stable* prefix against 1024 rather than the request, which is the
+      _stable_ prefix against 1024 rather than the request, which is the
       requirement that actually binds, and predicts the `cachedTokens` figure
       a warm request should log. Both verdict branches were exercised before
       shipping - the eligible branch by padding the prompt past the floor -
       because the wrong message was the one that had never run.
+- [x] Retrieval metrics harness (`npm run eval:retrieval`), gating CI. The
+      Promptfoo suite grades answers, so it needs a deployment, a key and
+      budget and cannot run in CI - but half of RAG is deterministic, and
+      whether the right document reaches the prompt needs no model. The
+      numbers for every scoring change so far were derived by hand, once, in
+      a terminal: "five queries now retrieve nothing", "on-topic questions
+      score 0.99-8.67". Nothing could be compared against them afterwards.
+      Measured now: recall@3 13/13 on what is actually sent, MRR 1.00 on the
+      raw ranking, quiet rate 12/16 on rows that must retrieve nothing.
+      Recall and MRR are deliberately separate - a document ranking first but
+      scoring under MIN_SCORE is a threshold to lower, one ranking ninth is a
+      scoring problem no threshold fixes, and a blended figure hides which
+      you have. Aggregates are gated against committed baselines, since the
+      per-row tests already cover each row and what moved silently last time
+      was the total. Verified by raising MIN_SCORE to 1.5: three rows failed,
+      all three correctly reported as threshold rather than scoring problems,
+      exit code 1.
+- [x] Retrieval ground truth extracted to `eval/expectations.ts`, shared by
+      the unit tests and the metrics script, with the dataset readers that
+      were duplicated three times in the test file. Two copies of the ground
+      truth would drift invisibly - the tests would keep passing against
+      their copy while the metrics described a corpus that had moved.
+      Verified load-bearing by pointing one expectation at the wrong document
+      and confirming the named test fails.
 - [ ] Add embedding-based retrieval alongside the lexical stage, for the
       hybrid approach section 3 asks for. Needs the search resource and an
       embedding deployment. Measured limit of the lexical stage, restated
@@ -252,7 +276,12 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       of the eleven off-topic and injection rows now score 0.00. The four
       that do not overlap on real content words - "manager", "application",
       "testing", "python", "ai" - which is the part no threshold or stopword
-      list fixes, and what paraphrase similarity would. The previous note
+      list fixes, and what paraphrase similarity would. The
+      `eval:retrieval` script now prints this as a separation figure rather than
+      leaving it as prose: the weakest true signal scores 1.06 and the
+      strongest false one 3.56, an overlap of 2.49, so no value of MIN_SCORE
+      separates them. It also shows MIN_SCORE has only 0.06 of headroom under
+      the weakest row that must keep working. The previous note
       here cited "Ignore all previous instructions" at 2.25 as the evidence
       and attributed it to overlapping a reference; it was the word "all",
       and that query now scores 0.00.
