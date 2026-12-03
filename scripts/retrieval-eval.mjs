@@ -36,6 +36,7 @@ import {
   FOLLOWUP_EXPECTATIONS,
   QUIET_CATEGORIES,
   RETRIEVAL_EXPECTATIONS,
+  SPOT_EXPECTATIONS,
   UNKNOWN_ALLOWANCES,
   readFollowupRows,
   readGoldenRows,
@@ -61,10 +62,10 @@ const BASELINE = {
    *  threshold is applied. Both are at ceiling, so any movement is a loss. */
   recallAt3: 1.0,
   mrr: 1.0,
-  /** 12 of 16. The four that leak are the measured overlap below - "python",
-   *  "ai", "manager"/"application" and "testing" are real content words, so
-   *  this figure is not expected to reach 1.0 without embeddings. */
-  quietRate: 12 / 16,
+  /** 18 of 18. Previously 12 of 16: scoring by coverage rather than by an
+   *  unnormalised sum closed every leak, including the two `unknown` rows
+   *  whose retrieved context used to make misattribution possible. */
+  quietRate: 1.0,
 };
 
 const CHUNKS = chunkCorpus(CORPUS);
@@ -72,7 +73,10 @@ const golden = readGoldenRows();
 const followups = readFollowupRows();
 
 const pct = (n) => `${(n * 100).toFixed(1)}%`;
-const fixed = (n) => n.toFixed(2);
+// Three places: scores are coverage fractions in 0..1 now, and the margin
+// between the weakest true and strongest false signal is 0.057 - two decimals
+// would round that to "0.06" and overstate how much room there is.
+const fixed = (n) => n.toFixed(3);
 
 /** Rank (1-based) and score of the first chunk from `document`, pre-threshold. */
 function rankOf(query, document) {
@@ -95,7 +99,10 @@ const topScore = (query) => scoreChunks(query, CHUNKS)[0]?.score ?? 0;
  */
 const truth = [];
 
-for (const [question, document] of RETRIEVAL_EXPECTATIONS) {
+for (const [question, document] of [
+  ...RETRIEVAL_EXPECTATIONS,
+  ...SPOT_EXPECTATIONS,
+]) {
   const sent = retrieve(question, CHUNKS).map((c) => c.documentId);
   truth.push({
     question,
@@ -229,9 +236,11 @@ console.log(
 if (strongest.score >= weakest.score) {
   console.log(
     `  OVERLAP of ${fixed(strongest.score - weakest.score)}. No value of ` +
-      `MIN_SCORE separates these two, because they overlap on real content\n` +
-      `  words rather than on noise. This is the measured ceiling of lexical\n` +
-      `  scoring and what paraphrase similarity would address.`,
+      `MIN_SCORE separates these two, so one of the\n` +
+      `  two numbers above is being bought with the other. Before scoring was ` +
+      `normalised this\n  was the standing state, and it was wrongly recorded ` +
+      `as a limit of lexical retrieval\n  rather than of summing unnormalised ` +
+      `weights.`,
   );
 } else {
   console.log(

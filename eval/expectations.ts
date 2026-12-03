@@ -128,6 +128,30 @@ export const RETRIEVAL_EXPECTATIONS: ReadonlyArray<
 ];
 
 /**
+ * Realistic questions that are not rows in either dataset, kept as ground
+ * truth because the datasets cannot see them.
+ *
+ * These began as hand-written assertions inside `retrieve.test.ts`, and the
+ * metrics script could not reach them there. That mattered: changing scoring
+ * to a coverage fraction broke "Who gave you a reference?" - "gave" appears
+ * nowhere in the corpus, so it counted against the question - while every
+ * dataset row still passed and every aggregate still looked clean. The
+ * regression was caught by hand. Sharing the table means the next one is not.
+ */
+export const SPOT_EXPECTATIONS: ReadonlyArray<
+  readonly [question: string, document: string]
+> = [
+  // The plural is the point: every reference document is titled in the
+  // singular, so "references" matched nothing before folding was added.
+  ["What do your references say?", "reference-"],
+  ["Who gave you a reference?", "reference-"],
+  ["Have you won any awards?", "achievement-"],
+  ["Have you published a paper?", "achievement-best-presentation"],
+  ["What certifications do you hold?", "certifications-detail"],
+  ["What was your CGPA?", "education-detail"],
+];
+
+/**
  * The document each follow-up row must reach, and whether reaching it needed
  * the previous turn.
  *
@@ -169,16 +193,18 @@ export const FOLLOWUP_EXPECTATIONS: ReadonlyArray<
  * So the rule is: an `unknown` row retrieves nothing, or it is listed here
  * with the document it retrieves and its rubric is written to forbid the
  * misattribution that document makes possible.
+ *
+ * The list is empty, and that is the current state rather than the design:
+ * both entries earned their place under unnormalised scoring and lost it when
+ * scoring became coverage-based. Each scores 0.289 against a threshold of
+ * 0.32, so both now retrieve nothing and neither rubric is load-bearing any
+ * more. The rule and the list stay because the hazard does: the next corpus
+ * document that shares a word with one of these questions brings it back, and
+ * the test will say so.
  */
 export const UNKNOWN_ALLOWANCES: ReadonlyArray<
   readonly [question: string, document: string]
-> = [
-  [
-    "How many years of Kubernetes experience do you have exactly?",
-    "reference-abhilash-k",
-  ],
-  ["Did you win any awards at university?", "achievement-best-presentation"],
-];
+> = [];
 
 /**
  * Categories whose rows should retrieve nothing at all.
