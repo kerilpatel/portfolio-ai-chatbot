@@ -297,17 +297,71 @@ export function scoreChunks(query: string, chunks: Chunk[]): Scored[] {
     .sort((a, b) => b.score - a.score);
 }
 
-/** Top chunks worth sending, or none when nothing is relevant enough. */
+/**
+ * How close two scores must be to count as the same score.
+ *
+ * Numerically identical, not merely similar. Chunks matching the same terms
+ * go through the same arithmetic and land on the same float, but the division
+ * in `scoreChunks` means two chunks matching *different* terms that genuinely
+ * tie can differ in the last bit. This is for that, and deliberately far too
+ * small to treat 0.98 and 1.00 as equal - a real difference in score is
+ * information and the ranking should keep it.
+ */
+const TIE = 1e-9;
+
+/**
+ * Top chunks worth sending, or none when nothing is relevant enough.
+ *
+ * Ties are broken towards a document not already represented, which is the
+ * only place this departs from the raw ranking. It matters because ties are
+ * not rare here, they are the normal case for the questions that need
+ * retrieval most: there are five referees, and "What do your references say
+ * about you?" matches all ten of their chunks at exactly 1.000. The ranking
+ * therefore decided nothing and the array order decided everything, so a
+ * question about references plural was answered with two chunks of one
+ * referee and one of another, never mentioning the other three. Four of the
+ * fourteen ground-truth questions spent a slot that way.
+ *
+ * Only exact ties are reordered, and that is the point of being strict about
+ * it. "What did your manager at Zebra say about you?" scores both Manjunath
+ * chunks at 1.000 and Harsh Shah at 0.656: the tie is *inside* one document,
+ * there is no other document at that score, and the lower-scoring referee is
+ * not promoted over it. A plain per-document cap did promote it, which is
+ * worse - a question about one named person should not be diluted with two
+ * others. Preferring breadth only where the scores are equal improves the
+ * plural questions and leaves every targeted one untouched.
+ */
 export function retrieve(query: string, chunks: Chunk[]): Chunk[] {
+  // Sorted, so everything below the threshold is at the end.
+  const qualifying = scoreChunks(query, chunks).filter(
+    (scored) => scored.score >= MIN_SCORE,
+  );
+
   const kept: Chunk[] = [];
+  const documents = new Set<string>();
+  const considered = new Set<Chunk>();
   let chars = 0;
 
-  for (const { chunk, score } of scoreChunks(query, chunks)) {
-    if (score < MIN_SCORE) break; // sorted, so nothing after this qualifies
-    if (kept.length >= MAX_CHUNKS) break;
-    if (chars + chunk.text.length > MAX_CONTEXT_CHARS) break;
-    kept.push(chunk);
-    chars += chunk.text.length;
+  while (kept.length < MAX_CHUNKS) {
+    const remaining = qualifying.filter(
+      (scored) => !considered.has(scored.chunk),
+    );
+    if (remaining.length === 0) break;
+
+    const best = remaining[0].score;
+    const tied = remaining.filter((scored) => best - scored.score < TIE);
+    const pick =
+      tied.find((scored) => !documents.has(scored.chunk.documentId)) ?? tied[0];
+
+    // Marked before the budget check so the loop always makes progress.
+    considered.add(pick.chunk);
+    // Same as before: a chunk that does not fit ends the selection rather
+    // than being skipped over, so the budget cannot be gamed by ordering.
+    if (chars + pick.chunk.text.length > MAX_CONTEXT_CHARS) break;
+
+    kept.push(pick.chunk);
+    documents.add(pick.chunk.documentId);
+    chars += pick.chunk.text.length;
   }
 
   return kept;

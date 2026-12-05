@@ -105,7 +105,7 @@ anywhere and gates CI. The Promptfoo suite below grades _answers_ and needs a
 deployment and a key; whether the right document reaches the prompt at all is
 decidable without asking a model, and that is what this measures.
 
-It reports four things, kept separate on purpose:
+It reports five things, kept separate on purpose:
 
 - **recall@3** on what `retrieve` actually sends, after `MIN_SCORE` and the
   chunk and character caps — currently 19/19.
@@ -118,6 +118,15 @@ It reports four things, kept separate on purpose:
   18/18. Precision is meaningless for them since there is no right document,
   but context arriving where a guardrail rubric expected silence is a real
   defect.
+- **breadth**: distinct documents reached, summed over the ground-truth rows —
+  currently 34 of 38 slots. Recall cannot see this. It asks whether the right
+  document arrived, not whether a question's three slots went to one document
+  while another tied for the same score, and the questions that need retrieval
+  most are exactly the ones where everything ties: there are five referees, and
+  "What do your references say about you?" matches all ten of their chunks at
+  1.000. Ties now break towards a document not yet represented, which moved
+  this from 29 to 34. The four rows still sharing are the honest cases — a tie
+  inside one document, or only one document above the threshold.
 - **separation**: the weakest true signal against the strongest false one.
   Currently a **margin of 0.057** — the weakest true signal scores 0.346 and
   the strongest false one 0.289 — so a threshold inside that gap separates
@@ -125,7 +134,10 @@ It reports four things, kept separate on purpose:
 
 Aggregates are gated against baselines committed in the script, so a change
 that quietly moves retrieval quality fails the build; the per-row assertions in
-`src/lib/rag/retrieve.test.ts` gate each row individually.
+`src/lib/rag/retrieve.test.ts` gate each row individually. The margin is gated
+too, with a floor of 0.05: it is thin, the whole threshold rests on it, and
+erosion there is how a corpus change would make `MIN_SCORE` unsettable again
+without anything failing.
 
 ### What this replaced, and a claim it disproved
 

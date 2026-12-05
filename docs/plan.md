@@ -312,8 +312,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       Honest limits. The threshold is fitted to this dataset and corpus, and
       the margin is 0.057, which is not generous. Absent-term penalties
       punish verb inflections the corpus happens not to use - "gave" cost a
-      row and was fixed by listing it, which is whack-a-mole that stemming or
-      embeddings would end.
+      row and was fixed by listing it, which is whack-a-mole. The note here
+      first said stemming or embeddings would end it; a stemmer was measured
+      the next day and ends nothing, because the inflection that cost the row
+      is irregular. See the entry above.
 - [x] Spot expectations moved to `eval/expectations.ts`. Changing scoring broke
       "Who gave you a reference?" while every dataset row still passed and
       every aggregate still looked clean, because that expectation lived as a
@@ -321,6 +323,41 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       could not reach it. It was caught by hand. The six spot questions are
       now shared ground truth, so the harness measures them: ground-truth rows
       went from 13 to 19.
+- [x] Ties break towards breadth. `MAX_CHUNKS` is 3, and retrieval was
+      filling those slots straight down the ranking - which decides nothing
+      when the ranking is flat, and it is flat for exactly the questions that
+      need the corpus most. There are five referees, and "What do your
+      references say about you?" matches all ten of their chunks at 1.000, so
+      array order chose the answer: two chunks of one referee, one of another,
+      and the other three never mentioned. Four of the fourteen ground-truth
+      questions spent a slot that way. Ties now prefer a document not already
+      represented, which took distinct documents across the ground-truth rows
+      from 29 of 38 slots to 34.
+      Only exact ties are reordered, and the strictness is the design. A plain
+      per-document cap was measured first and was worse: "What did your manager
+      at Zebra say about you?" scores both Manjunath chunks at 1.000 and Harsh
+      Shah at 0.656, so a cap promoted Harsh and diluted a question about one
+      named person with two others. The tie is inside one document, there is
+      nothing else at that score, and respecting the ranking there is correct.
+      Recall could not see any of this - it asks whether the right document
+      arrived, not how the slots were spent - so the harness gained a breadth
+      figure and gates it. The margin is gated now too, floor 0.05 against the
+      measured 0.057, because the whole threshold rests on it and erosion would
+      otherwise be a number nobody read.
+- [x] Measured a stemmer and did not ship it, which corrects yesterday's note.
+      That note called listing inflections like "gave" "whack-a-mole that
+      stemming or embeddings would end". Stemming would not end it. A light
+      stemmer stripping -ing/-ed/-s and a trailing -e unifies use/used/using,
+      issue/issued, test/testing and publish/published, and changed the
+      measured result by nothing at all: identical recall, quiet rate and
+      margin. More to the point, with "gave" and "given" taken back out of the
+      stopword list the stemmer left "Who gave you a reference?" at 0.230,
+      exactly where the plural fold leaves it, because gave -> gav and
+      give -> giv. Suffix stripping cannot reach irregular verbs, which is the
+      case that actually cost a row. So the remaining morphology gap needs a
+      lexicon of irregular forms or embeddings, not a stemmer, and ten lines of
+      morphological guesswork that changes no measurement is complexity for
+      nothing.
 - [ ] Implement `src/lib/cache` (semantic cache) - needs embeddings too.
 - [x] Health endpoint (`GET /api/health`) for the deployment probe, reporting
       absent settings and present-but-malformed ones separately.

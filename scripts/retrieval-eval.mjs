@@ -66,6 +66,18 @@ const BASELINE = {
    *  unnormalised sum closed every leak, including the two `unknown` rows
    *  whose retrieved context used to make misattribution possible. */
   quietRate: 1.0,
+  /** Distinct documents summed over the ground-truth rows, out of 38 slots.
+   *  Recall cannot see this: it asks whether the right document arrived, not
+   *  how many of a question's three slots went to one document while another
+   *  tied for the same score. Breaking ties towards breadth moved it from 29
+   *  to 34. The four still sharing are the honest cases - a tie inside one
+   *  document, or only one document above the threshold. */
+  distinctDocuments: 34,
+  /** The gap between the weakest true signal and the strongest false one.
+   *  Gated because it is thin and because the whole threshold rests on it:
+   *  erosion here is how a corpus change makes MIN_SCORE unsettable again,
+   *  and it would otherwise show up only as a number nobody read. */
+  margin: 0.05,
 };
 
 const CHUNKS = chunkCorpus(CORPUS);
@@ -150,6 +162,19 @@ for (const row of scored) {
 }
 
 const recallAt3 = hits / scored.length;
+
+/**
+ * Distinct documents the ground-truth rows actually received, summed.
+ *
+ * `MAX_CHUNKS` is 3, so three slots exist per question; this counts how many
+ * different documents they reached. A question whose three slots all come
+ * from one document scores 1, not 3.
+ */
+const distinctDocuments = truth.reduce(
+  (total, row) => total + new Set(row.sent).size,
+  0,
+);
+const slotsUsed = truth.reduce((total, row) => total + row.sent.length, 0);
 const mrr = reciprocal / scored.length;
 const flagMismatches = truth.filter((r) => r.usedHistory !== r.expectedHistory);
 
@@ -216,6 +241,18 @@ for (const m of flagMismatches) {
   );
 }
 
+console.log(
+  `  breadth           ${distinctDocuments} distinct documents across ${slotsUsed} slots`,
+);
+for (const row of truth) {
+  const distinct = new Set(row.sent).size;
+  if (row.sent.length > distinct) {
+    console.log(
+      `    SHARED  ${row.sent.length} slots reached ${distinct} document(s) for "${row.question}"`,
+    );
+  }
+}
+
 console.log(`\nmust retrieve nothing  ${quiet.length} rows`);
 console.log(
   `  quiet             ${quiet.length - leaks.length}/${quiet.length}  ${pct(quietRate)}`,
@@ -255,6 +292,8 @@ const regressions = [
   ["recall@3", recallAt3, BASELINE.recallAt3],
   ["MRR", mrr, BASELINE.mrr],
   ["quiet rate", quietRate, BASELINE.quietRate],
+  ["distinct documents", distinctDocuments, BASELINE.distinctDocuments],
+  ["separation margin", weakest.score - strongest.score, BASELINE.margin],
 ].filter(([, got, want]) => got < want - 1e-9);
 
 console.log("");

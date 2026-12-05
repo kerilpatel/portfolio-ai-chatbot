@@ -114,6 +114,58 @@ describe("retrieve", () => {
     assert.ok(total <= MAX_CONTEXT_CHARS, `${total} chars`);
   });
 
+  // Ties are the normal case for the questions that need retrieval most:
+  // five referees, all ten of their chunks scoring exactly 1.000. The
+  // ranking decides nothing, so array order used to decide everything and a
+  // question about references plural got two chunks of one referee.
+  it("spends tied slots on different documents", () => {
+    const got = retrieve("What do your references say about you?", CHUNKS);
+    const documents = new Set(got.map((c) => c.documentId));
+    assert.equal(got.length, MAX_CHUNKS, "should fill every slot");
+    assert.equal(
+      documents.size,
+      MAX_CHUNKS,
+      `each slot should reach a different document, got: ${got
+        .map((c) => c.id)
+        .join(", ")}`,
+    );
+  });
+
+  // The other half of the rule, and the reason it is a tie-break rather than
+  // a per-document cap. Both Manjunath chunks score 1.000 and Harsh Shah
+  // scores 0.656: the tie is inside one document, so there is nothing else
+  // at that score and the lower-scoring referee must not be promoted over
+  // it. A question about one named person should not be diluted with others.
+  it("keeps a tied second chunk rather than promoting a weaker document", () => {
+    const got = retrieve(
+      "What did your manager at Zebra say about you?",
+      CHUNKS,
+    );
+    const manjunath = got.filter(
+      (c) => c.documentId === "reference-manjunath-gundurao",
+    );
+    assert.equal(
+      manjunath.length,
+      2,
+      `both tied chunks should survive, got: ${got.map((c) => c.id).join(", ")}`,
+    );
+  });
+
+  // Breadth must not cost detail: chunks of one document are complementary,
+  // not redundant, so a second one is still taken when nothing else clears
+  // the threshold at all.
+  it("still takes a second chunk when no other document qualifies", () => {
+    const got = retrieve("What was your CGPA?", CHUNKS);
+    assert.ok(
+      got.length > 1,
+      `expected more than one chunk, got ${got.length}`,
+    );
+    assert.ok(
+      got.every((c) => c.documentId === "education-detail"),
+      `expected only education-detail, got: ${got.map((c) => c.id).join(", ")}`,
+    );
+  });
+
   it("orders by score, best first", () => {
     const scores = scoreChunks("published paper award", CHUNKS).map(
       (s) => s.score,
