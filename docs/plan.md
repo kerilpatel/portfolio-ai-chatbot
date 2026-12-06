@@ -363,13 +363,34 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       absent settings and present-but-malformed ones separately.
 - [x] Explicit upstream timeout + retry cap, so a hung Azure call cannot
       outlive the hosting platform's own request cutoff (section 7).
-- [ ] **Decide the API surface.** Microsoft now recommends the v1 API - the
-      `/openai/v1/` path with no dated `api-version`, called with the stock
-      `OpenAI()` client rather than `AzureOpenAI()`. `2024-10-21` still works
-      but is feature-frozen, and two things already built depend on leaving it:
-      streamed token totals (`stream_options`, now only sent when the version
-      declares it) and cached-token accounting (`prompt_tokens_details`),
-      neither of which exists in the `2024-10-21` schema.
+- [x] **API surface: v1**, and the code now actually reaches it. This item
+      already recorded the right shape - the `/openai/v1/` path called with
+      the stock `OpenAI()` client rather than `AzureOpenAI()` - and neither the
+      code nor `.env.example` matched it. `.env.example` went further and told
+      the operator to set `v1`, which would have broken every request.
+      `AzureOpenAI` can only build the dated path: it always appends
+      `?api-version=<whatever was passed>` and always inserts
+      `/deployments/{model}`, so `apiVersion: "v1"` produced
+      `/openai/deployments/{d}/chat/completions?api-version=v1` - the old path
+      with a version string Azure has never issued. Confirmed by pointing the
+      client at a local server and reading the request line rather than
+      trusting the option name.
+      `v1` and bare `preview` now go through the plain `OpenAI` client with
+      `/openai/v1/` as baseURL, so the key travels as a bearer token, which is
+      what the documented JavaScript example does. Dated versions keep
+      `AzureOpenAI`. The match is exact rather than a substring, because a
+      _dated_ preview such as 2025-04-01-preview is the old surface and
+      treating it as v1 would aim it where it is not served.
+      The two features that motivated the move - streamed token totals via
+      `stream_options` and cached-token accounting via `prompt_tokens_details` - are now actually reachable rather than nominally enabled.
+      The smoke suite could not have caught this and now can. The stub
+      answered any path, so 56 checks passed against a URL real Azure would
+      have 404'd. It now 404s unknown paths and records what it was asked for,
+      and four checks assert the v1 path, the absence of an api-version query
+      and the absence of a `/deployments` segment. Reverting the client choice
+      fails exactly those three and nothing else - the bug produces a
+      well-formed path for the wrong surface, so only asserting the URL finds
+      it.
 - [x] Generation parameters follow the deployed model via
       `AZURE_OPENAI_REASONING_MODEL`. Reasoning models reject `max_tokens`
       _and_ `temperature`; ordinary deployments need both, and older ones do

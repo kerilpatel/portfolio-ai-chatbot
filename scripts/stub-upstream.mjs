@@ -60,8 +60,48 @@ const wholeReply = {
   usage: { prompt_tokens: 42, completion_tokens: 7, total_tokens: 49 },
 };
 
+/**
+ * Azure's two data-plane paths, and the reason this stub cares about the URL
+ * at all.
+ *
+ * It used to answer any path, which made it blind to the one mistake that
+ * matters most here: the SDK's `AzureOpenAI` client cannot build the v1 path,
+ * so a config naming `v1` produced a dated-surface URL carrying
+ * `?api-version=v1`. The suite ran green against it for as long as that bug
+ * existed, because nothing looked. Real Azure would have 404'd every call.
+ *
+ * So an unrecognised path is now a 404 from here too, and the paths actually
+ * requested are readable at `GET /__paths` for the suite to assert on.
+ */
+const V1_PATH = "/openai/v1/chat/completions";
+const DATED_PATH = /^\/openai\/deployments\/[^/]+\/chat\/completions$/;
+const requested = [];
+
 http
   .createServer(async (req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host ?? "stub"}`);
+
+    if (req.method === "GET" && url.pathname === "/__paths") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(requested));
+      return;
+    }
+
+    if (url.pathname !== V1_PATH && !DATED_PATH.test(url.pathname)) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          error: {
+            message: `stub upstream: no route for ${req.url}`,
+            code: "unknown_path",
+          },
+        }),
+      );
+      return;
+    }
+
+    requested.push(req.url);
+
     let raw = "";
     req.on("data", (c) => (raw += c));
     await new Promise((resolve) => req.on("end", resolve));

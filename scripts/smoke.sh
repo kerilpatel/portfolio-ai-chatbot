@@ -391,6 +391,32 @@ check "every upstream failure reports retrieval" 0 \
   "$(grep '"outcome":"upstream_error"' "$STREAM_LOG" | grep -cv '"retrievedChunks"')"
 
 echo
+echo "azure api surface"
+
+# The stub records every path it was asked for. This phase runs with
+# AZURE_OPENAI_API_VERSION=v1, so the requests must land on the v1 surface -
+# `/openai/v1/chat/completions`, no api-version query.
+#
+# Worth a check of its own because the failure is invisible from the outside:
+# `AzureOpenAI` cannot build the v1 path and quietly produces the dated
+# `/openai/deployments/{d}/...?api-version=v1` instead. Every assertion above
+# passed against that URL for as long as the stub answered anything, and real
+# Azure would have 404'd the lot.
+PATHS="$(curl -s --max-time 2 "http://127.0.0.1:${STUB_PORT}/__paths")"
+
+check "the stub was asked for something" 0 \
+  "$([[ "$PATHS" == "[]" || -z "$PATHS" ]] && echo 1 || echo 0)"
+
+check "v1 config reaches the v1 path" 0 \
+  "$(echo "$PATHS" | grep -cv '/openai/v1/chat/completions')"
+
+check "v1 config sends no api-version query" 0 \
+  "$(echo "$PATHS" | grep -c 'api-version')"
+
+check "v1 config does not use the deployments path" 0 \
+  "$(echo "$PATHS" | grep -c '/deployments/')"
+
+echo
 if [[ "$FAILURES" -eq 0 ]]; then
   echo "all ${CHECKS} checks passed"
 else

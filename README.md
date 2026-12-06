@@ -64,6 +64,21 @@ and client-disconnected endings, and an upstream rejection reaching the log
 with the status, code and offending parameter that name it. Needs no
 credentials. Runs in CI.
 
+`AZURE_OPENAI_API_VERSION` picks the API surface. `v1` (recommended, and the
+default in `.env.example`) targets `{endpoint}/openai/v1/chat/completions`;
+`preview` is the same path with `?api-version=preview`; a date such as
+`2024-10-21` targets the older
+`{endpoint}/openai/deployments/{deployment}/chat/completions?api-version=...`.
+Streamed token totals and cached-token accounting exist only on v1.
+
+The two surfaces need different clients, which is easy to get wrong: the
+SDK's `AzureOpenAI` class can only build the dated path — it always appends
+`?api-version=` and always inserts `/deployments/{model}` — so `v1` goes
+through the plain `OpenAI` client with `/openai/v1/` as its `baseURL`. The
+smoke suite asserts the resulting URL, because a misrouted request is not
+visibly broken from the outside: it is a well-formed path for the wrong
+surface, and only Azure would reject it.
+
 Set `AZURE_OPENAI_REASONING_MODEL=true` if the chat deployment is a reasoning
 model (o-series, GPT-5 reasoning family). Those reject `max_tokens` and
 `temperature`; everything else requires them.

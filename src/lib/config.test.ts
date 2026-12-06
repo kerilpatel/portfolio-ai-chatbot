@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   MAX_REPLY_TOKENS,
   MAX_RETRIES,
+  apiSurface,
   azureConfig,
   generationParams,
   invalidConfig,
@@ -185,5 +186,53 @@ describe("invalidConfig", () => {
     assert.equal(result.ok, false);
     assert.ok(!result.ok && result.invalid.includes("AZURE_OPENAI_ENDPOINT"));
     assert.ok(!result.ok && result.missing.length === 0, "it is present");
+  });
+});
+
+describe("apiSurface", () => {
+  const ENDPOINT = "https://example.openai.azure.com";
+
+  // The bug this exists to prevent: `AzureOpenAI` always appends
+  // `?api-version=<value>` and always inserts `/deployments/{model}`, so a
+  // config naming `v1` used to produce the dated path carrying an
+  // api-version Azure has never issued. `.env.example` recommended `v1`.
+  it("sends v1 to the v1 path with no version query", () => {
+    const surface = apiSurface("v1", ENDPOINT);
+    assert.equal(surface.kind, "v1");
+    assert.ok(surface.kind === "v1");
+    assert.equal(surface.baseURL, `${ENDPOINT}/openai/v1/`);
+    assert.equal(surface.previewQuery, false);
+  });
+
+  // Bare `preview` is the v1 surface's preview flavour: same path, plus
+  // `?api-version=preview`.
+  it("sends preview to the v1 path with the version query", () => {
+    const surface = apiSurface("preview", ENDPOINT);
+    assert.ok(surface.kind === "v1");
+    assert.equal(surface.baseURL, `${ENDPOINT}/openai/v1/`);
+    assert.equal(surface.previewQuery, true);
+  });
+
+  // The distinction that makes this an exact match rather than a substring
+  // test: a *dated* preview belongs to the old surface, and treating it as v1
+  // would aim it at a path that does not serve it.
+  it("keeps a dated preview on the dated surface", () => {
+    const surface = apiSurface("2025-04-01-preview", ENDPOINT);
+    assert.ok(surface.kind === "dated");
+    assert.equal(surface.apiVersion, "2025-04-01-preview");
+  });
+
+  it("keeps a dated GA version on the dated surface", () => {
+    const surface = apiSurface("2024-10-21", ENDPOINT);
+    assert.ok(surface.kind === "dated");
+    assert.equal(surface.apiVersion, "2024-10-21");
+  });
+
+  // The SDK trimmed trailing slashes itself; building the URL here means
+  // doing it here, or the result carries `//openai/v1/`.
+  it("does not double a slash from the endpoint", () => {
+    const surface = apiSurface("v1", `${ENDPOINT}///`);
+    assert.ok(surface.kind === "v1");
+    assert.equal(surface.baseURL, `${ENDPOINT}/openai/v1/`);
   });
 });

@@ -85,6 +85,52 @@ export type AzureConfig = {
   apiVersion: string;
 };
 
+/**
+ * Which Azure API surface the configured version selects, and how to reach it.
+ *
+ * Azure has two data-plane shapes and they are not interchangeable:
+ *
+ *   dated  {endpoint}/openai/deployments/{deployment}/chat/completions
+ *            ?api-version=2024-10-21
+ *   v1     {endpoint}/openai/v1/chat/completions
+ *
+ * The SDK's `AzureOpenAI` class only builds the first. It always appends
+ * `?api-version=<whatever you passed>` and always inserts the
+ * `/deployments/{model}` segment, so handing it `apiVersion: "v1"` produces
+ * `/openai/deployments/{d}/chat/completions?api-version=v1` - the old path
+ * with a version string Azure has never issued. Verified by pointing the
+ * client at a local server and reading the request line, because this is
+ * exactly the kind of thing that is invisible until it 404s in production.
+ * `.env.example` recommended `v1`, so following this repo's own advice would
+ * have broken every request.
+ *
+ * For the v1 surface Microsoft prescribes the plain `OpenAI` client with
+ * `/openai/v1/` appended to the endpoint, which is what `baseURL` carries
+ * here. The key then travels as a bearer token rather than an `api-key`
+ * header; both are accepted there, and the bearer form is what the documented
+ * JavaScript example uses.
+ *
+ * Three cases, because "preview" means two different things. Bare `preview` is
+ * the v1 preview surface: same path, `?api-version=preview`. A *dated*
+ * preview such as `2025-04-01-preview` is the old surface, so it stays dated -
+ * which is why this matches exactly rather than looking for a substring.
+ */
+export type ApiSurface =
+  | { kind: "v1"; baseURL: string; previewQuery: boolean }
+  | { kind: "dated"; apiVersion: string };
+
+export function apiSurface(version: string, endpoint: string): ApiSurface {
+  const trimmed = endpoint.replace(/\/+$/, "");
+  if (version === "v1" || version === "preview") {
+    return {
+      kind: "v1",
+      baseURL: `${trimmed}/openai/v1/`,
+      previewQuery: version === "preview",
+    };
+  }
+  return { kind: "dated", apiVersion: version };
+}
+
 /** Names of absent settings - names only, never values. */
 export function missingConfig(): string[] {
   return REQUIRED_VARS.filter((name) => !process.env[name]);

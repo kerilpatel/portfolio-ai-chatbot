@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { AzureOpenAI } from "openai";
+import { AzureOpenAI, OpenAI } from "openai";
 
 import { readBoundedText } from "@/lib/body";
 import {
   MAX_RETRIES,
+  apiSurface,
   azureConfig,
   generationParams,
   supportsStreamOptions,
@@ -244,11 +245,34 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const azure = new AzureOpenAI({
-      ...azureEnv.config,
-      timeout: timeoutMs(),
-      maxRetries: MAX_RETRIES,
-    });
+    // Which client depends on which surface the configured version names -
+    // see `apiSurface`. The v1 surface needs the plain `OpenAI` client,
+    // because `AzureOpenAI` can only build the dated `/deployments/...`
+    // path and would silently aim a v1 request at it.
+    const surface = apiSurface(
+      azureEnv.config.apiVersion,
+      azureEnv.config.endpoint,
+    );
+    const shared = { timeout: timeoutMs(), maxRetries: MAX_RETRIES };
+    const azure =
+      surface.kind === "v1"
+        ? new OpenAI({
+            baseURL: surface.baseURL,
+            apiKey: azureEnv.config.apiKey,
+            // Only the preview flavour of the v1 surface takes a version, and
+            // it takes the literal string rather than a date.
+            ...(surface.previewQuery
+              ? { defaultQuery: { "api-version": "preview" } }
+              : {}),
+            ...shared,
+          })
+        : new AzureOpenAI({
+            endpoint: azureEnv.config.endpoint,
+            apiKey: azureEnv.config.apiKey,
+            deployment: azureEnv.config.deployment,
+            apiVersion: surface.apiVersion,
+            ...shared,
+          });
 
     const request = {
       model: azureEnv.config.deployment,
