@@ -358,6 +358,32 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       lexicon of irregular forms or embeddings, not a stemmer, and ten lines of
       morphological guesswork that changes no measurement is complexity for
       nothing.
+- [x] Finished the API-surface work and made it observable. Three things,
+      all from reading the lifecycle guide properly rather than from a
+      failure.
+      First, `latest` was missing. The guide says the v1 surface "will support
+      two values: `latest` and `preview`", and the exact-match rule admitted
+      only `v1` and `preview`, so `latest` fell through to the dated surface -
+      the same fault as yesterday's, one case over. It would also have failed
+      `supportsStreamOptions`, silently dropping streamed token totals for a
+      perfectly good configuration.
+      Second, the version was never validated. `invalidConfig` checked the
+      endpoint and not this, and the exact-match rule made that worse: a typo
+      like `v11` or a half-remembered `2024-10` quietly became a dated-surface
+      request and failed as an upstream 400 - which reads as Azure being
+      broken rather than a local typo, the precise outcome that function's own
+      comment says it exists to prevent. Accepted now: `v1`, `preview`,
+      `latest`, or a date, since the reference states all dated versions
+      "follow the YYYY-MM-DD date structure", with an optional `-preview`.
+      Being strict costs a loud rejection if Azure invents a format later,
+      which is much better than a silent wrong surface. It immediately caught
+      two test fixtures setting the version to `"value"` and `"set"`.
+      Third, the health probe now reports `apiSurface` and `streamUsage`. The
+      surface choice decides which client and which path are used and whether
+      cached-token accounting exists at all, and there was no way to tell
+      which one a deploy was on without reading the code. The category is
+      reported rather than the version, keeping to that module's rule of
+      reporting what is configured and not its values.
 - [ ] Implement `src/lib/cache` (semantic cache) - needs embeddings too.
 - [x] Health endpoint (`GET /api/health`) for the deployment probe, reporting
       absent settings and present-but-malformed ones separately.

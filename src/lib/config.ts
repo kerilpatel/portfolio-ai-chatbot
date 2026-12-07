@@ -49,7 +49,11 @@ export function timeoutMs(): number {
  */
 export function supportsStreamOptions(): boolean {
   const version = process.env.AZURE_OPENAI_API_VERSION ?? "";
-  return version === "v1" || version.includes("preview");
+  // Every v1 spelling qualifies, `latest` included - it names the v1 GA
+  // surface, so omitting it here would silently drop token totals for a
+  // perfectly good configuration. Dated previews qualify too, which is why
+  // this is a substring test rather than the exact match `apiSurface` needs.
+  return V1_VERSIONS.has(version) || version.includes("preview");
 }
 
 /** Upper bound on a generated reply, whichever parameter name carries it. */
@@ -116,16 +120,54 @@ export type AzureConfig = {
  * which is why this matches exactly rather than looking for a substring.
  */
 export type ApiSurface =
-  | { kind: "v1"; baseURL: string; previewQuery: boolean }
+  | { kind: "v1"; baseURL: string; versionQuery?: "preview" | "latest" }
   | { kind: "dated"; apiVersion: string };
+
+/**
+ * The values the v1 surface accepts as an `api-version`, per the lifecycle
+ * guide: "we will support two values: `latest` and `preview`. If `api-version`
+ * is not passed traffic is automatically routed to the `latest` GA version."
+ *
+ * `v1` is this repo's own spelling for "the v1 surface, send no version at
+ * all", which is the documented default behaviour.
+ */
+const V1_VERSIONS = new Set(["v1", "preview", "latest"]);
+
+/**
+ * Dated versions, which "all follow the YYYY-MM-DD date structure" - with an
+ * optional `-preview` suffix for the dated preview track.
+ *
+ * Matched rather than merely "not one of the v1 values" so that a typo is a
+ * configuration error instead of a silent fall-through to the dated surface.
+ */
+const DATED_VERSION = /^\d{4}-\d{2}-\d{2}(-preview)?$/;
+
+export function isKnownApiVersion(version: string): boolean {
+  return V1_VERSIONS.has(version) || DATED_VERSION.test(version);
+}
+
+/**
+ * Which surface a version selects, or null when it names neither.
+ *
+ * Separate from `apiSurface` because the health probe needs the category
+ * without an endpoint to build a URL from, and two copies of the rule would
+ * be two chances to disagree about what `latest` means.
+ */
+export function apiSurfaceKind(version: string): "v1" | "dated" | null {
+  if (!isKnownApiVersion(version)) return null;
+  return V1_VERSIONS.has(version) ? "v1" : "dated";
+}
 
 export function apiSurface(version: string, endpoint: string): ApiSurface {
   const trimmed = endpoint.replace(/\/+$/, "");
-  if (version === "v1" || version === "preview") {
+  if (apiSurfaceKind(version) === "v1") {
     return {
       kind: "v1",
       baseURL: `${trimmed}/openai/v1/`,
-      previewQuery: version === "preview",
+      // `v1` means "send none"; the other two are passed through literally.
+      ...(version === "v1"
+        ? {}
+        : { versionQuery: version as "preview" | "latest" }),
     };
   }
   return { kind: "dated", apiVersion: version };
@@ -166,6 +208,22 @@ export function invalidConfig(): string[] {
       // yields a doubled path and a 404 that looks like a missing deployment.
       invalid.push("AZURE_OPENAI_ENDPOINT");
     }
+  }
+
+  // A version that names neither surface is the same class of fault as a
+  // malformed endpoint, and worth catching for the same reason. `apiSurface`
+  // matches the v1 spellings exactly, so anything unrecognised - a typo like
+  // `v11`, or a half-remembered `2024-10` - falls through to the dated
+  // surface and fails as an upstream 400. That reads as Azure being broken
+  // rather than a local typo, which is exactly what this function exists to
+  // prevent.
+  //
+  // The cost of being strict is that a format Azure invents later is rejected
+  // until the pattern is updated. That is a loud failure naming the variable,
+  // which is much the better of the two.
+  const version = process.env.AZURE_OPENAI_API_VERSION;
+  if (version && !isKnownApiVersion(version)) {
+    invalid.push("AZURE_OPENAI_API_VERSION");
   }
 
   return invalid;

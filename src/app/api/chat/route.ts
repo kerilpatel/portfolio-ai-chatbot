@@ -259,10 +259,11 @@ export async function POST(req: NextRequest) {
         ? new OpenAI({
             baseURL: surface.baseURL,
             apiKey: azureEnv.config.apiKey,
-            // Only the preview flavour of the v1 surface takes a version, and
-            // it takes the literal string rather than a date.
-            ...(surface.previewQuery
-              ? { defaultQuery: { "api-version": "preview" } }
+            // The v1 surface takes a literal version word rather than a
+            // date, and only for `preview` and `latest`; sending none routes
+            // to the latest GA version, which is what plain `v1` means.
+            ...(surface.versionQuery
+              ? { defaultQuery: { "api-version": surface.versionQuery } }
               : {}),
             ...shared,
           })

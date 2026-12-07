@@ -31,9 +31,13 @@ afterEach(() => {
 });
 
 function setAll() {
-  // The endpoint is URL-validated, so it needs a realistic value.
+  // The endpoint is URL-validated and the API version is matched against the
+  // surfaces Azure actually serves, so both need realistic values; only the
+  // key and deployment are opaque strings here.
   process.env.AZURE_OPENAI_ENDPOINT = "https://example.openai.azure.com";
-  for (const key of KEYS.slice(1, 4)) process.env[key] = "value";
+  process.env.AZURE_OPENAI_API_KEY = "value";
+  process.env.AZURE_OPENAI_DEPLOYMENT = "value";
+  process.env.AZURE_OPENAI_API_VERSION = "v1";
 }
 
 describe("azureConfig", () => {
@@ -167,6 +171,37 @@ describe("invalidConfig", () => {
     assert.deepEqual(invalidConfig(), ["AZURE_OPENAI_ENDPOINT"]);
   });
 
+  // Same class of fault as a malformed endpoint, and caught here for the same
+  // reason: `apiSurface` matches the v1 spellings exactly, so an unrecognised
+  // version falls through to the dated surface and fails as an upstream 400 -
+  // which reads as Azure being broken rather than a local typo.
+  it("rejects an api version that names neither surface", () => {
+    for (const version of ["v11", "2024-10", "latest-preview", "value", "1"]) {
+      setAll();
+      process.env.AZURE_OPENAI_API_VERSION = version;
+      assert.deepEqual(
+        invalidConfig(),
+        ["AZURE_OPENAI_API_VERSION"],
+        `expected rejection: ${version}`,
+      );
+    }
+  });
+
+  it("accepts every version Azure actually serves", () => {
+    for (const version of [
+      "v1",
+      "preview",
+      "latest",
+      "2024-10-21",
+      "2023-05-15",
+      "2025-04-01-preview",
+    ]) {
+      setAll();
+      process.env.AZURE_OPENAI_API_VERSION = version;
+      assert.deepEqual(invalidConfig(), [], `expected acceptance: ${version}`);
+    }
+  });
+
   it("rejects a non-http scheme", () => {
     setAll();
     process.env.AZURE_OPENAI_ENDPOINT = "ftp://example.openai.azure.com";
@@ -201,7 +236,11 @@ describe("apiSurface", () => {
     assert.equal(surface.kind, "v1");
     assert.ok(surface.kind === "v1");
     assert.equal(surface.baseURL, `${ENDPOINT}/openai/v1/`);
-    assert.equal(surface.previewQuery, false);
+    assert.equal(
+      surface.versionQuery,
+      undefined,
+      "sending no version routes to the latest GA version",
+    );
   });
 
   // Bare `preview` is the v1 surface's preview flavour: same path, plus
@@ -210,7 +249,18 @@ describe("apiSurface", () => {
     const surface = apiSurface("preview", ENDPOINT);
     assert.ok(surface.kind === "v1");
     assert.equal(surface.baseURL, `${ENDPOINT}/openai/v1/`);
-    assert.equal(surface.previewQuery, true);
+    assert.equal(surface.versionQuery, "preview");
+  });
+
+  // The lifecycle guide names two values for the v1 surface, `latest` and
+  // `preview`. `latest` was missed when the surface rule was written, so it
+  // fell through to the dated surface - the same fault as `v1` had, one case
+  // over.
+  it("sends latest to the v1 path with the version query", () => {
+    const surface = apiSurface("latest", ENDPOINT);
+    assert.ok(surface.kind === "v1");
+    assert.equal(surface.baseURL, `${ENDPOINT}/openai/v1/`);
+    assert.equal(surface.versionQuery, "latest");
   });
 
   // The distinction that makes this an exact match rather than a substring

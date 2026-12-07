@@ -416,6 +416,19 @@ check "v1 config sends no api-version query" 0 \
 check "v1 config does not use the deployments path" 0 \
   "$(echo "$PATHS" | grep -c '/deployments/')"
 
+# The probe should say which surface is live without anyone reading the code,
+# and this phase is configured for v1.
+STREAM_HEALTH="$(curl -s --max-time 2 "${STREAM_BASE}/api/health")"
+
+check "health reports the v1 surface" 1 \
+  "$(echo "$STREAM_HEALTH" | grep -c '"apiSurface":"v1"')"
+
+check "health reports streamed token totals are on" 1 \
+  "$(echo "$STREAM_HEALTH" | grep -c '"streamUsage":true')"
+
+check "health still reports configured" 1 \
+  "$(echo "$STREAM_HEALTH" | grep -c '"configured":true')"
+
 echo
 if [[ "$FAILURES" -eq 0 ]]; then
   echo "all ${CHECKS} checks passed"

@@ -65,9 +65,10 @@ with the status, code and offending parameter that name it. Needs no
 credentials. Runs in CI.
 
 `AZURE_OPENAI_API_VERSION` picks the API surface. `v1` (recommended, and the
-default in `.env.example`) targets `{endpoint}/openai/v1/chat/completions`;
-`preview` is the same path with `?api-version=preview`; a date such as
-`2024-10-21` targets the older
+default in `.env.example`) targets `{endpoint}/openai/v1/chat/completions` and
+sends no version, which routes to the latest GA release; `preview` and
+`latest` are the same path with `?api-version=` set to that word; a date such
+as `2024-10-21` targets the older
 `{endpoint}/openai/deployments/{deployment}/chat/completions?api-version=...`.
 Streamed token totals and cached-token accounting exist only on v1.
 
@@ -78,6 +79,12 @@ through the plain `OpenAI` client with `/openai/v1/` as its `baseURL`. The
 smoke suite asserts the resulting URL, because a misrouted request is not
 visibly broken from the outside: it is a well-formed path for the wrong
 surface, and only Azure would reject it.
+
+Anything that names neither surface — `v11`, `2024-10`, a leftover
+placeholder — is reported as `invalid` by the health probe and fails the
+request as a misconfiguration. Without that check it fell through to the
+dated surface and came back as an upstream 400, which reads as Azure being
+broken rather than a local typo.
 
 Set `AZURE_OPENAI_REASONING_MODEL=true` if the chat deployment is a reasoning
 model (o-series, GPT-5 reasoning family). Those reject `max_tokens` and
@@ -251,7 +258,13 @@ the `200` is already sent, a failure partway through arrives in-band as a
 keeps the plain JSON response.
 
 `GET /api/health` returns `{ status, promptVersion, configured, missing,
-invalid, uptimeSeconds }` for a deployment probe. `configured` is false when an
+invalid, apiSurface, streamUsage, uptimeSeconds }` for a deployment probe.
+`apiSurface` is `"v1"`, `"dated"` or `null` — the category the configured
+version selects, not the version itself — and `streamUsage` says whether
+streamed replies will carry token totals. Both are reported because the
+choice is consequential and otherwise invisible: the surfaces live at
+different paths, need different clients, and cached-token accounting exists
+only on `v1`. `configured` is false when an
 Azure setting is absent or unusable: `missing` names the absent ones and
 `invalid` the malformed ones, such as an endpoint that is not a valid URL.
 Names only, never values.
