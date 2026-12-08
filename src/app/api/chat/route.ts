@@ -13,6 +13,7 @@ import {
 } from "@/lib/config";
 import { corsHeaders } from "@/lib/cors";
 import { parseHistory } from "@/lib/history";
+import { buildMessages } from "@/lib/messages";
 import {
   logRequest,
   retrievalFields,
@@ -20,14 +21,14 @@ import {
 } from "@/lib/observability";
 import { chunkCorpus } from "@/lib/rag/chunk";
 import { CORPUS } from "@/lib/rag/corpus";
-import { contextBlock, retrieveForTurn } from "@/lib/rag/retrieve";
+import { retrieveForTurn } from "@/lib/rag/retrieve";
 import {
   checkRateLimit,
   identifyClient,
   rateLimitHeaders,
 } from "@/lib/rate-limit";
 import { newStats, streamSSE } from "@/lib/stream";
-import { SYSTEM_PROMPT, SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
+import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
 
 /** Shown instead of a raw error - see docs/plan.md section 4. */
 const FALLBACK_REPLY =
@@ -277,14 +278,7 @@ export async function POST(req: NextRequest) {
 
     const request = {
       model: azureEnv.config.deployment,
-      messages: [
-        {
-          role: "system" as const,
-          content: SYSTEM_PROMPT + contextBlock(retrieved),
-        },
-        ...history.messages,
-        { role: "user" as const, content: message },
-      ],
+      messages: buildMessages(message, history.messages, retrieved),
       ...generationParams(),
     };
 

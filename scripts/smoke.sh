@@ -426,6 +426,39 @@ check "health reports the v1 surface" 1 \
 check "health reports streamed token totals are on" 1 \
   "$(echo "$STREAM_HEALTH" | grep -c '"streamUsage":true')"
 
+echo
+echo "prompt caching prefix"
+
+# Azure caches a prompt only while the first 1024 tokens of a request stay
+# byte-identical between calls, so the system prompt has to come first and
+# whole, with retrieved context appended after it. `src/lib/messages.test.ts`
+# proves the builder does that; this proves what the route actually put on
+# the wire, which is the part that was wrong once before in a different form.
+#
+# The requests above are exactly the set worth comparing: different questions,
+# one with history, some retrieving several chunks and some none at all. The
+# prefix must be the same in every one of them.
+PROMPTS="$(curl -s --max-time 2 "http://127.0.0.1:${STUB_PORT}/__prompts")"
+
+check "the stub recorded some prompts" 0 \
+  "$([[ -z "$PROMPTS" ]] && echo 1 || echo 0)"
+
+check "every request carries the same cacheable prefix" 1 \
+  "$(printf '%s\n' "$PROMPTS" | awk '{print $2}' | sort -u | wc -l | tr -d ' ')"
+
+check "every request opens with the system prompt" 0 \
+  "$(printf '%s\n' "$PROMPTS" | grep -cv '^system')"
+
+# A second `system` turn would be a second set of instructions, and past the
+# prefix it would vary per request. parseHistory rejects the role at the edge;
+# this is the check that nothing downstream reintroduces one.
+check "no request carries a second system message" 0 \
+  "$(printf '%s\n' "$PROMPTS" | awk '{print $1}' | grep -c 'system.*system')"
+
+# The question is the last thing the model sees, every time.
+check "every request ends on the visitor's turn" 0 \
+  "$(printf '%s\n' "$PROMPTS" | awk '{print $1}' | grep -cv 'user$')"
+
 check "health still reports configured" 1 \
   "$(echo "$STREAM_HEALTH" | grep -c '"configured":true')"
 

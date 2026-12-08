@@ -11,6 +11,7 @@
  *
  * Usage: node scripts/stub-upstream.mjs [port] [delayMs]
  */
+import { createHash } from "node:crypto";
 import http from "node:http";
 
 const port = Number(process.argv[2] ?? 9990);
@@ -77,6 +78,30 @@ const V1_PATH = "/openai/v1/chat/completions";
 const DATED_PATH = /^\/openai\/deployments\/[^/]+\/chat\/completions$/;
 const requested = [];
 
+/**
+ * What every request's prompt looked like, for the same reason the paths are
+ * recorded: a failure nothing can see from the outside.
+ *
+ * Azure engages prompt caching only when the first 1024 tokens of a request
+ * are byte-identical to an earlier one. The system prompt is the only stable
+ * part, so retrieved context is appended to it and never woven in. Get that
+ * wrong and nothing breaks visibly - answers stay correct, `cachedTokens`
+ * just stays 0, which is indistinguishable from a fault at Azure's end.
+ *
+ * 2000 characters is roughly 470 tokens of this prose, comfortably inside the
+ * system prompt (947) and so unchanged by anything appended after it. If two
+ * requests in a run disagree here, the prefix is not a prefix any more.
+ *
+ * Recorded as a digest, not the text: the suite compares requests to each
+ * other, and the whole prompt in an HTTP response is just noise to read past.
+ * Readable as one `<roles> <digest>` line per request at `GET /__prompts`.
+ */
+const PREFIX_CHARS = 2000;
+const prompts = [];
+
+const digest = (text) =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 http
   .createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host ?? "stub"}`);
@@ -84,6 +109,12 @@ http
     if (req.method === "GET" && url.pathname === "/__paths") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(requested));
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/__prompts") {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      res.end(prompts.map((p) => `${p.roles} ${p.prefix}`).join("\n"));
       return;
     }
 
@@ -111,6 +142,13 @@ http
     try {
       const parsed = JSON.parse(raw);
       wantsStream = parsed.stream === true;
+      const messages = parsed.messages ?? [];
+      prompts.push({
+        roles: messages.map((m) => m.role).join(","),
+        prefix: digest(
+          String(messages[0]?.content ?? "").slice(0, PREFIX_CHARS),
+        ),
+      });
       shouldFail = (parsed.messages ?? []).some(
         (m) =>
           typeof m.content === "string" && m.content.includes(FAIL_SENTINEL),

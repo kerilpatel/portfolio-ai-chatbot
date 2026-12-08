@@ -51,8 +51,9 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
     binds here. The 1024-token _minimum_ applies to the whole request, which
     this service clears easily: the context block alone runs to 1600
     characters. The _identical-prefix_ rule applies to the first 1024 tokens,
-    and the only byte-identical span across calls is `SYSTEM_PROMPT` - the
-    route appends `contextBlock(retrieved)` after it, chosen per question. With
+    and the only byte-identical span across calls is `SYSTEM_PROMPT` -
+    `buildMessages` appends `contextBlock(retrieved)` after it, chosen per
+    question, and is tested on exactly that ordering. With
     a 947-token prompt the last 77 tokens of the protected window are drawn
     from that varying block, so every request misses. A check that only counted
     total request size would report this as eligible.
@@ -384,6 +385,42 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       which one a deploy was on without reading the code. The category is
       reported rather than the version, keeping to that module's rule of
       reporting what is configured and not its values.
+- [x] Message assembly extracted to `src/lib/messages.ts` and tested, because
+      the caching prefix rule was the last rule in the pipeline that no test
+      could reach. Four lines built the array inline in the route, and the
+      ordering they encode is load-bearing: Azure engages prompt caching only
+      while the first 1024 tokens stay byte-identical, so `SYSTEM_PROMPT` has
+      to come first and whole with the retrieved context appended, never woven
+      in. `prompt-size.mjs` measured whether that prefix was long enough to
+      cache; nothing measured whether it was still a prefix.
+      Worth doing before the prefix clears 1024 rather than after, because the
+      failure is invisible by construction. Weave per-question text into the
+      front and the answers stay correct and `cachedTokens` stays 0 - the same
+      reading as a not-yet-eligible prompt today, and as an Azure-side fault
+      once it is eligible. There is no symptom to notice and nothing to
+      bisect.
+      This is the same structural flaw as the 26 Nov regression, where the
+      rule that only visitor turns steer retrieval also lived at this call
+      site and a change that broke it passed the whole suite. The fix then was
+      to move the rule to where a test could see it; this is that fix applied
+      to the one rule still left there.
+      Two layers, because neither is sufficient. `messages.test.ts` asserts the
+      prefix survives whatever the question, history and retrieval, that two
+      different turns build the same prefix, that history sits between the
+      prompt and the question in order, that exactly one `system` message
+      exists and it is first, and that each call returns a fresh array - a
+      shared one would rewrite a request already in flight. The smoke suite
+      then reads back the prompts the stub upstream actually received
+      (`GET /__prompts`, a digest of the first 2000 characters of the system
+      message plus the role sequence) and checks every request in the run
+      agrees, which is what proves the route sends what the builder builds.
+      Verified by putting each regression back: prepending the context fails
+      the named unit test and takes the wire check from 1 distinct prefix to
+      3; reordering history past the question fails its test; returning a
+      shared array fails the aliasing test. That last one was written wrong
+      first - it asserted the returned length, which a reused array satisfies
+      happily - and only caught the regression once it compared two results
+      held at the same time.
 - [ ] Implement `src/lib/cache` (semantic cache) - needs embeddings too.
 - [x] Health endpoint (`GET /api/health`) for the deployment probe, reporting
       absent settings and present-but-malformed ones separately.

@@ -103,10 +103,21 @@ after editing the system prompt or `about-me.ts`.
 Azure asks two things of a request and only one of them binds here. The
 1024-token _minimum_ applies to the whole request, which this service always
 clears. The _identical-prefix_ rule applies to the first 1024 tokens, and the
-only part that is byte-identical across calls is `SYSTEM_PROMPT` - the route
-appends the retrieved context after it, chosen per question. So the script
+only part that is byte-identical across calls is `SYSTEM_PROMPT` - the
+retrieved context, chosen per question, is appended after it. So the script
 measures the stable prefix, not the request: a check that counted total size
 would call this eligible when it is not.
+
+That ordering is enforced rather than merely intended. The assembly lives in
+`src/lib/messages.ts` instead of inline in the route, so `messages.test.ts`
+can assert that the system prompt survives as a byte-identical prefix whatever
+the question, history or retrieval; the smoke suite then reads the prompts the
+stub upstream actually received and checks the prefix is the same digest in
+every one. Both layers are needed, because weaving per-question text into the
+front breaks nothing visible: the answers stay correct and `cachedTokens` just
+stays 0, which looks exactly like a fault at Azure's end. The route used to
+build the array inline, where no test could see it - the same arrangement that
+let a regression in the retrieval-history rule pass the whole suite.
 
 Currently **not eligible** - the prefix is 947 tokens, 77 short - so
 `cachedTokens` reads 0, and that is expected rather than a bug. The earlier
