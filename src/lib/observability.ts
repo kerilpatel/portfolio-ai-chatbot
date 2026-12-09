@@ -21,6 +21,11 @@ export type Outcome =
    *  so this is not a free outcome; a high rate suggests answers arrive too
    *  slowly to wait for. */
   | "client_closed"
+  /** Azure's content filter stopped the completion. Not an upstream fault and
+   *  not a served answer: the service worked and declined. Separated because
+   *  it used to land in `upstream_error`, where it read as Azure being down
+   *  and invited a retry that would be filtered identically. */
+  | "filtered"
   | "upstream_error";
 
 export type RequestLog = {
@@ -53,6 +58,20 @@ export type RequestLog = {
   completionTokens?: number;
   /** Tokens served from Azure OpenAI prompt caching (section 4). */
   cachedTokens?: number;
+  /**
+   * Why the model stopped: `stop` is a complete answer, `length` hit
+   * `MAX_REPLY_TOKENS`, `content_filter` was blocked.
+   *
+   * The one field that distinguishes a finished answer from a truncated one,
+   * and nothing used to carry it. A reply cut off mid-sentence at the 400-token
+   * cap was logged as `ok` with a healthy latency and a plausible token count -
+   * identical to a good answer in every respect a query could see. The visitor
+   * is the only party who could tell, and they do not file bug reports.
+   *
+   * Logged rather than folded into `outcome`, which answers a different
+   * question: whether the request was served. A truncated answer was served.
+   */
+  finishReason?: string;
   /** Why the upstream call failed - see `upstreamFields`. */
   upstreamStatus?: number;
   upstreamCode?: string;

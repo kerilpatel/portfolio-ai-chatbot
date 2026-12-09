@@ -91,6 +91,14 @@ out = pathlib.Path(sys.argv[1])
 (out / "stream.json").write_text(json.dumps({"message": "hi", "stream": True}))
 (out / "plain.json").write_text(json.dumps({"message": "hi"}))
 (out / "upstream-fail.json").write_text(json.dumps({"message": "__fail__"}))
+(out / "truncated.json").write_text(json.dumps({"message": "__truncate__"}))
+(out / "truncated-stream.json").write_text(
+    json.dumps({"message": "__truncate__", "stream": True})
+)
+(out / "filtered.json").write_text(json.dumps({"message": "__filter__"}))
+(out / "filtered-stream.json").write_text(
+    json.dumps({"message": "__filter__", "stream": True})
+)
 (out / "retrieves.json").write_text(
     json.dumps({"message": "Have you won any awards?"})
 )
@@ -389,6 +397,80 @@ check "a self-sufficient question is not flagged" 0 \
 # upstream_error" above already establishes such lines exist.
 check "every upstream failure reports retrieval" 0 \
   "$(grep '"outcome":"upstream_error"' "$STREAM_LOG" | grep -cv '"retrievedChunks"')"
+
+echo
+echo "how the model stopped"
+
+# `finish_reason` was read by nothing at all, which made the two endings that
+# are not failures invisible.
+#
+# Each ending is posted exactly once, and the log lines are counted exactly,
+# so a second request slipping in cannot make a count pass by accident. Status
+# and body come from the same call for the same reason - and `post_file` is no
+# use here, since it posts to phase one's port, which is stopped by now.
+stopped() { # stopped <fixture> -> body, then status on the last line
+  curl -s -w '\n%{http_code}' -X POST "${STREAM_BASE}/api/chat" \
+    -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
+    --data-binary "@${FIXTURES}/$1"
+}
+
+# A reply truncated at MAX_REPLY_TOKENS (400) is the likelier of the two
+# endings on an ask-me-anything bot, and it logged as `ok` with a healthy
+# latency and a plausible token count - indistinguishable from a complete
+# answer by any query. The visitor is the only one who could see the sentence
+# stop mid-word.
+TRUNCATED="$(stopped truncated.json)"
+sleep 1
+check "a truncated reply still answers 200" 200 \
+  "$(printf '%s' "$TRUNCATED" | tail -1)"
+check "a truncated reply is logged as truncated" 1 \
+  "$(grep -c '"finishReason":"length"' "$STREAM_LOG")"
+# Truncation is not a failed request - the visitor got an answer, just a short
+# one. `outcome` answers whether it was served; `finishReason` answers whether
+# it was finished, and folding one into the other would lose the distinction.
+check "a truncated reply is still outcome ok" 1 \
+  "$(grep '"finishReason":"length"' "$STREAM_LOG" | grep -c '"outcome":"ok"')"
+
+# The same ending over the streamed path, where it is harder to see: the frames
+# are byte-for-byte what a complete answer sends, terminator included.
+ask_stream truncated-stream.json
+sleep 1
+check "a truncated stream is logged as truncated" 2 \
+  "$(grep -c '"finishReason":"length"' "$STREAM_LOG")"
+
+# A content-filter block used to arrive as a 502 `upstream_error` naming no
+# fault at all: the completion comes back with no content, so the route threw
+# its own "empty completion" error, and a locally thrown Error carries no
+# status, code or param for `upstreamFields` to report. It read as Azure being
+# down, and the implied fix was a retry that would be filtered identically.
+FILTERED="$(stopped filtered.json)"
+sleep 1
+check "a filtered reply answers 200, not 502" 200 \
+  "$(printf '%s' "$FILTERED" | tail -1)"
+check "a filtered reply sends the redirect" 1 \
+  "$(printf '%s' "$FILTERED" | grep -c 'scheduling a call')"
+check "a filtered reply is logged as filtered" 1 \
+  "$(grep -c '"outcome":"filtered"' "$STREAM_LOG")"
+check "a filtered reply names the reason" 1 \
+  "$(grep '"outcome":"filtered"' "$STREAM_LOG" | grep -c '"finishReason":"content_filter"')"
+# The regression this replaces: it must no longer be filed as an outage.
+check "a filtered reply is not an upstream error" 0 \
+  "$(grep '"finishReason":"content_filter"' "$STREAM_LOG" | grep -c '"outcome":"upstream_error"')"
+# Still reports what it cost. A blocked completion is billed for its prompt.
+check "a filtered reply still reports token spend" 1 \
+  "$(grep '"outcome":"filtered"' "$STREAM_LOG" | grep -c '"promptTokens":42')"
+
+# Blocked mid-stream the 200 is already on the wire, so only the log can tell
+# the endings apart - which is the whole argument for tracking the reason.
+ask_stream filtered-stream.json
+sleep 1
+check "a filtered stream is logged as filtered" 2 \
+  "$(grep -c '"outcome":"filtered"' "$STREAM_LOG")"
+
+# The ordinary ending is reported too. A field that appears only when
+# something went wrong says nothing by its absence.
+check "an ordinary reply reports finishing normally" 0 \
+  "$([[ "$(grep -c '"finishReason":"stop"' "$STREAM_LOG")" -ge 1 ]] && echo 0 || echo 1)"
 
 echo
 echo "azure api surface"

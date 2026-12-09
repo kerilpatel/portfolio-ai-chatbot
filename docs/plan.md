@@ -421,6 +421,43 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       first - it asserted the returned length, which a reused array satisfies
       happily - and only caught the regression once it compared two results
       held at the same time.
+- [x] `finish_reason` is read, logged, and no longer misfiled. Nothing in the
+      service looked at it, which hid the two endings that are not failures.
+      Truncation was the costlier omission. `MAX_REPLY_TOKENS` is 400 and this
+      is an ask-me-anything bot, so a reply cut off mid-sentence is an ordinary
+      event - and it logged as `ok` with a healthy latency and a plausible
+      token count, identical to a complete answer in every field a query could
+      read. The only party able to tell was the visitor. Logged as
+      `finishReason` rather than folded into `outcome`, because the two answer
+      different questions: `outcome` says whether the request was served, and a
+      truncated answer was served.
+      A content-filter block was actively misfiled. The completion arrives with
+      no content, so the route threw its own empty-completion error and logged
+      `upstream_error` with a 502 that named no fault at all - a locally thrown
+      Error has no status, code or param for `upstreamFields` to report. It read
+      as Azure being down, and the indicated fix was a retry that would be
+      filtered identically. Now its own `filtered` outcome, answered 200 with
+      the redirect reply: nothing failed, the service declined. Partial content
+      is dropped rather than served. This is the client-side half of the
+      Content Safety item below, and the half that needs no Azure resource.
+      The streamed path had the same fault one layer down, and I shipped it
+      before the suite caught it. A stream blocked before its first token
+      carries no text, so `streamSSE`'s empty-stream guard throws and sets
+      `failed` - correctly, since the visitor still needs the fallback frame.
+      Reading `failed` before the reason therefore filed a blocked stream as
+      `upstream_error`, reproducing the exact misdiagnosis being removed from
+      the other path. The reason is now checked first: when it explains the
+      emptiness, it wins. The smoke check found this, not review.
+      Reading the reason also had to come before the loop's skip of contentless
+      chunks, since Azure sends it on a final chunk with an empty delta - the
+      obvious ordering would have discarded every reason there is.
+      The stub upstream could not express any of this: it only ever said
+      `stop`, and in streaming mode sent no reason at all. It now ends a stream
+      the way Azure does, with a final reason-carrying chunk, and takes
+      `__truncate__` and `__filter__` sentinels alongside the existing
+      `__fail__`. Verified by putting the precedence back the wrong way round
+      and watching the filtered-stream check fail, and by reading the reason
+      after the delta check, which fails four of the six new unit tests.
 - [ ] Implement `src/lib/cache` (semantic cache) - needs embeddings too.
 - [x] Health endpoint (`GET /api/health`) for the deployment probe, reporting
       absent settings and present-but-malformed ones separately.

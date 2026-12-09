@@ -299,8 +299,10 @@ export async function POST(req: NextRequest) {
       const encoder = new TextEncoder();
       const frames = streamSSE(upstream, stats, FALLBACK_REPLY);
 
-      /** Shared by both endings, so the two cannot drift apart. */
-      const logStream = (outcome: "ok" | "upstream_error" | "client_closed") =>
+      /** Shared by every ending, so they cannot drift apart. */
+      const logStream = (
+        outcome: "ok" | "filtered" | "upstream_error" | "client_closed",
+      ) =>
         logRequest(client, {
           outcome,
           status: 200,
@@ -313,6 +315,7 @@ export async function POST(req: NextRequest) {
           promptTokens: stats.promptTokens,
           completionTokens: stats.completionTokens,
           cachedTokens: stats.cachedTokens,
+          finishReason: stats.finishReason,
           ...(stats.failed ? upstreamFields(stats.error) : {}),
         });
 
@@ -322,7 +325,27 @@ export async function POST(req: NextRequest) {
           if (done) {
             // Logged here rather than up front, so latency covers the whole
             // stream and the token counts have arrived.
-            logStream(stats.failed ? "upstream_error" : "ok");
+            //
+            // A filtered stream ends normally - the frames already sent stay
+            // sent, because the 200 and everything before the block are on the
+            // wire and cannot be recalled. Only the log can tell the endings
+            // apart, which is the whole reason the reason is tracked.
+            //
+            // The reason is checked before `failed`, and that order is the
+            // point rather than a style choice. A stream blocked before its
+            // first token carries no text, so `streamSSE`'s empty-stream guard
+            // throws and sets `failed` - correctly, since the visitor needs the
+            // fallback frame. Reading `failed` first therefore filed the
+            // blocked stream as `upstream_error`: the same misdiagnosis this
+            // change removes from the non-streamed path, one path over. When a
+            // reason explains the emptiness, the reason wins.
+            logStream(
+              stats.finishReason === "content_filter"
+                ? "filtered"
+                : stats.failed
+                  ? "upstream_error"
+                  : "ok",
+            );
             controller.close();
             return;
           }
@@ -354,22 +377,56 @@ export async function POST(req: NextRequest) {
 
     const completion = await azure.chat.completions.create(request);
 
-    const answer = completion.choices[0]?.message?.content?.trim();
-    if (!answer) throw new Error("Empty completion from Azure OpenAI");
+    const choice = completion.choices[0];
+    const finishReason = choice?.finish_reason;
+    const answer = choice?.message?.content?.trim();
 
-    logRequest(client, {
-      outcome: "ok",
-      status: 200,
-      latencyMs: Date.now() - startedAt,
-      clientKeySource,
-      promptVersion: SYSTEM_PROMPT_VERSION,
-      messageChars: message.length,
-      historyMessages: history.messages.length,
-      ...retrievalFields(retrieved, usedHistory),
-      promptTokens: completion.usage?.prompt_tokens,
-      completionTokens: completion.usage?.completion_tokens,
-      cachedTokens: completion.usage?.prompt_tokens_details?.cached_tokens,
-    });
+    /** Shared by the two served endings below - same fields, different
+     *  outcome, so a filtered reply still reports its token spend. */
+    const logCompletion = (outcome: "ok" | "filtered", status: number) =>
+      logRequest(client, {
+        outcome,
+        status,
+        latencyMs: Date.now() - startedAt,
+        clientKeySource,
+        promptVersion: SYSTEM_PROMPT_VERSION,
+        messageChars: message.length,
+        historyMessages: history.messages.length,
+        ...retrievalFields(retrieved, usedHistory),
+        promptTokens: completion.usage?.prompt_tokens,
+        completionTokens: completion.usage?.completion_tokens,
+        cachedTokens: completion.usage?.prompt_tokens_details?.cached_tokens,
+        finishReason,
+      });
+
+    // Checked before the empty-answer throw, because that is where this used
+    // to end up. A blocked completion arrives with no content, so it threw
+    // "Empty completion from Azure OpenAI" and was logged as `upstream_error`
+    // with a 502 - and since the thrown Error carries no status, code or
+    // param, `upstreamFields` added nothing, leaving a 502 that named no
+    // fault at all. It read as Azure being down, and the indicated fix was a
+    // retry, which would be filtered exactly the same way.
+    //
+    // Answered 200: nothing failed, the service declined. Any partial content
+    // is dropped rather than served - a half-sentence stopped by the filter is
+    // the one thing the visitor should not be shown.
+    if (finishReason === "content_filter") {
+      logCompletion("filtered", 200);
+      return reply({ reply: FALLBACK_REPLY }, 200);
+    }
+
+    // The reason goes in the message because this path logs as
+    // `upstream_error`, where `upstreamFields` finds nothing on a locally
+    // thrown Error - so the structured line is a 502 naming no fault. Azure's
+    // own enum value is safe to put here; it is not visitor content, and this
+    // string only reaches stderr, never the request log.
+    if (!answer) {
+      throw new Error(
+        `Empty completion from Azure OpenAI (finish_reason: ${finishReason})`,
+      );
+    }
+
+    logCompletion("ok", 200);
     return reply({ reply: answer }, 200);
   } catch (error) {
     console.error("[api/chat] upstream failure", error);

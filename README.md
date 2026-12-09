@@ -238,7 +238,9 @@ Returns `400` on a missing/empty/over-long message or a `history` of more than
 50 entries, `413` if the body exceeds 16KB (enforced while reading, not from
 `Content-Length`, which a chunked request omits), `415` unless the request is
 `application/json`, and `502` with a friendly `reply` if the upstream call
-fails.
+fails. A completion stopped by Azure's content filter answers `200` with that
+same friendly `reply` rather than `502`: nothing failed, the service declined,
+and any partial text is dropped rather than served.
 
 Insisting on `application/json` is what makes the origin allowlist protective:
 `text/plain` and the form content types are CORS-safelisted, so a cross-origin
@@ -291,6 +293,39 @@ origins. A request from anywhere else is still served, but without the
 `Access-Control-Allow-Origin` header, so browsers block it. The header is
 never `*`, and if `ALLOWED_ORIGIN` is unset no browser origin is allowed.
 Every response sends `Vary: Origin` so shared caches stay correct.
+
+## How a request ends
+
+Every request logs one JSON line with an `outcome` - `ok`, `bad_request`,
+`rate_limited`, `misconfigured`, `client_closed`, `filtered` or
+`upstream_error` - plus a `finishReason` whenever a completion came back at
+all. The two answer different questions and neither substitutes for the other:
+`outcome` says whether the request was served, `finishReason` says whether the
+answer was finished.
+
+`finishReason` exists because `MAX_REPLY_TOKENS` is 400, and an
+ask-me-anything bot will hit that. A reply truncated mid-sentence used to log
+as `ok` with a healthy latency and a plausible token count - identical to a
+complete answer in every field a log query could read. The only party who
+could tell was the visitor, and visitors do not file bug reports. Query
+`finishReason != "stop"` to find them; `length` means raise the cap or tighten
+the prompt.
+
+`filtered` separates a content-filter block from an outage. It used to be
+neither: a blocked completion arrives with no content, so the route threw its
+own empty-completion error and logged `upstream_error` with a `502` that named
+no fault, because a locally thrown error has no status, code or param to
+report. That reads as Azure being down, and the implied fix is a retry that
+would be filtered identically. It is the client-side half of the Content
+Safety work - the half that needs no Azure resource.
+
+On the streamed path the reason is checked before the failure flag, which is
+load-bearing rather than stylistic. A stream blocked before its first token
+carries no text, so the empty-stream guard fires and marks the stream failed -
+correctly, since the visitor still needs the fallback frame. Reading that flag
+first filed the blocked stream as `upstream_error`, reproducing on one path the
+exact misdiagnosis being removed from the other. When a reason explains the
+emptiness, the reason wins.
 
 ## Status
 

@@ -11,7 +11,13 @@
 
 /** The subset of an Azure streaming chunk this code relies on. */
 export type StreamChunk = {
-  choices?: Array<{ delta?: { content?: string | null } }>;
+  choices?: Array<{
+    delta?: { content?: string | null };
+    /** Arrives on the last chunk of the choice, usually alongside no content
+     *  at all - so it has to be read separately from the delta, which the
+     *  loop below skips when empty. */
+    finish_reason?: string | null;
+  }>;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -26,6 +32,10 @@ export type StreamStats = {
   promptTokens?: number;
   completionTokens?: number;
   cachedTokens?: number;
+  /** Why the model stopped - see `RequestLog.finishReason`. Streamed replies
+   *  need this most: a truncated stream ends with a normal `[DONE]` and looks
+   *  exactly like a complete one from the outside. */
+  finishReason?: string;
   failed: boolean;
   /** The caught error, so the caller can log why without this module needing
    *  to know the SDK's error shape. */
@@ -63,6 +73,11 @@ export async function* streamSSE(
         stats.completionTokens = chunk.usage.completion_tokens;
         stats.cachedTokens = chunk.usage.prompt_tokens_details?.cached_tokens;
       }
+
+      // Read before the delta check: the chunk carrying the reason typically
+      // carries no text, so skipping empty chunks first would discard it.
+      const reason = chunk.choices?.[0]?.finish_reason;
+      if (reason) stats.finishReason = reason;
 
       const delta = chunk.choices?.[0]?.delta?.content;
       if (!delta) continue; // keep-alive and role-only chunks carry no text

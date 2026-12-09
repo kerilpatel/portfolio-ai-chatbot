@@ -26,6 +26,19 @@ const WORDS = ["Hello ", "from ", "the ", "stub ", "upstream."];
  * upstream fields in the log exist to name.
  */
 const FAIL_SENTINEL = "__fail__";
+
+/**
+ * Two more sentinels, for the endings that are not failures and used to be
+ * invisible. `__truncate__` answers with `finish_reason: "length"`, the shape
+ * of a reply that hit `MAX_REPLY_TOKENS` mid-sentence; `__filter__` answers
+ * the way Azure's content filter does, with that reason and no content at all.
+ *
+ * Both were impossible to exercise before: the stub only ever said `stop`,
+ * and in streaming mode it said nothing at all, so the route could not have
+ * noticed a reason even if it had looked.
+ */
+const TRUNCATE_SENTINEL = "__truncate__";
+const FILTER_SENTINEL = "__filter__";
 const AZURE_ERROR = {
   error: {
     message:
@@ -46,7 +59,19 @@ const streamChunk = (content) =>
     choices: [{ index: 0, delta: { content }, finish_reason: null }],
   })}\n\n`;
 
-const wholeReply = {
+/** How Azure actually ends a stream: a last chunk with the reason and an
+ *  empty delta. The stub used to just stop, which meant the streamed path had
+ *  no reason to read and the route's handling of one was untestable. */
+const finalChunk = (reason) =>
+  `data: ${JSON.stringify({
+    id: "stub",
+    object: "chat.completion.chunk",
+    created: 0,
+    model: "stub",
+    choices: [{ index: 0, delta: {}, finish_reason: reason }],
+  })}\n\n`;
+
+const wholeReply = (reason) => ({
   id: "stub",
   object: "chat.completion",
   created: 0,
@@ -54,12 +79,17 @@ const wholeReply = {
   choices: [
     {
       index: 0,
-      message: { role: "assistant", content: WORDS.join("") },
-      finish_reason: "stop",
+      message: {
+        role: "assistant",
+        // A filtered completion carries no content - which is exactly why it
+        // used to be reported as an empty-completion upstream failure.
+        content: reason === "content_filter" ? null : WORDS.join(""),
+      },
+      finish_reason: reason,
     },
   ],
   usage: { prompt_tokens: 42, completion_tokens: 7, total_tokens: 49 },
-};
+});
 
 /**
  * Azure's two data-plane paths, and the reason this stub cares about the URL
@@ -139,6 +169,7 @@ http
 
     let wantsStream = false;
     let shouldFail = false;
+    let finishReason = "stop";
     try {
       const parsed = JSON.parse(raw);
       wantsStream = parsed.stream === true;
@@ -149,10 +180,16 @@ http
           String(messages[0]?.content ?? "").slice(0, PREFIX_CHARS),
         ),
       });
-      shouldFail = (parsed.messages ?? []).some(
-        (m) =>
-          typeof m.content === "string" && m.content.includes(FAIL_SENTINEL),
-      );
+      const asked = (sentinel) =>
+        (parsed.messages ?? []).some(
+          (m) => typeof m.content === "string" && m.content.includes(sentinel),
+        );
+      shouldFail = asked(FAIL_SENTINEL);
+      finishReason = asked(FILTER_SENTINEL)
+        ? "content_filter"
+        : asked(TRUNCATE_SENTINEL)
+          ? "length"
+          : "stop";
     } catch {
       // Treat an unparseable body as non-streaming; the route validates it.
     }
@@ -165,7 +202,7 @@ http
 
     if (!wantsStream) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(wholeReply));
+      res.end(JSON.stringify(wholeReply(finishReason)));
       return;
     }
 
@@ -173,11 +210,16 @@ http
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache",
     });
-    for (const word of WORDS) {
+    // A filtered stream is blocked before any text, so it sends the reason
+    // and nothing else.
+    const words = finishReason === "content_filter" ? [] : WORDS;
+    for (const word of words) {
       if (res.writableEnded || res.destroyed) return;
       res.write(streamChunk(word));
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+    if (res.writableEnded || res.destroyed) return;
+    res.write(finalChunk(finishReason));
     res.write("data: [DONE]\n\n");
     res.end();
   })

@@ -125,3 +125,75 @@ describe("streamSSE error capture", () => {
     assert.equal(stats.error, undefined);
   });
 });
+
+describe("streamSSE finish reason", () => {
+  // Azure sends the reason on a final chunk of its own, with `delta: {}` and
+  // no content. The loop skips contentless chunks, so reading the reason after
+  // that check would have discarded every one of them.
+  it("captures a reason that arrives on a contentless final chunk", async () => {
+    const chunks: StreamChunk[] = [
+      ...text("Hello"),
+      { choices: [{ delta: {}, finish_reason: "stop" }] },
+    ];
+    const { stats } = await collect(from(chunks));
+    assert.equal(stats.finishReason, "stop");
+    assert.equal(stats.text, "Hello");
+  });
+
+  it("captures a reason riding along with content", async () => {
+    const chunks: StreamChunk[] = [
+      { choices: [{ delta: { content: "Hel" } }] },
+      { choices: [{ delta: { content: "lo" }, finish_reason: "stop" }] },
+    ];
+    const { stats } = await collect(from(chunks));
+    assert.equal(stats.finishReason, "stop");
+    assert.equal(stats.text, "Hello");
+  });
+
+  // The reason a truncated stream is worth detecting at all: the frames are
+  // indistinguishable from a complete answer's, right down to the terminator.
+  it("reports truncation on a stream that otherwise looks complete", async () => {
+    const chunks: StreamChunk[] = [
+      ...text("The three most relevant projects are"),
+      { choices: [{ delta: {}, finish_reason: "length" }] },
+    ];
+    const { frames, stats } = await collect(from(chunks));
+    assert.equal(stats.finishReason, "length");
+    assert.equal(stats.failed, false);
+    assert.equal(frames.at(-1), `data: ${SSE_DONE}\n\n`);
+    assert.deepEqual(
+      payloads(frames),
+      [{ delta: "The three most relevant projects are" }],
+      "no error frame: nothing failed, the answer is just cut short",
+    );
+  });
+
+  it("captures a content filter block", async () => {
+    const chunks: StreamChunk[] = [
+      { choices: [{ delta: {}, finish_reason: "content_filter" }] },
+    ];
+    const { stats } = await collect(from(chunks));
+    assert.equal(stats.finishReason, "content_filter");
+    // Blocked before any text arrived, so the empty-stream guard fires too -
+    // the visitor gets the fallback rather than nothing at all.
+    assert.equal(stats.failed, true);
+  });
+
+  it("leaves the reason unset when no chunk carries one", async () => {
+    const { stats } = await collect(from(text("Hello")));
+    assert.equal(stats.finishReason, undefined);
+  });
+
+  // `null` is what the SDK puts on every non-final chunk. Recording it would
+  // overwrite a reason already seen and log `finishReason: null` as if the
+  // model had never stopped.
+  it("ignores the null reason on non-final chunks", async () => {
+    const chunks: StreamChunk[] = [
+      { choices: [{ delta: { content: "Hi" }, finish_reason: null }] },
+      { choices: [{ delta: {}, finish_reason: "length" }] },
+      { choices: [{ delta: {}, finish_reason: null }] },
+    ];
+    const { stats } = await collect(from(chunks));
+    assert.equal(stats.finishReason, "length");
+  });
+});
