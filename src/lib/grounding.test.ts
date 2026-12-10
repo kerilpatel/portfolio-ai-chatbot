@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import { ungroundedContacts } from "./grounding.ts";
+
+/** The real grounding set: three URLs and one address, as committed. */
+const LUMEN = "https://lumen.kerilpatel.com";
+const LOGATOR = "https://logator.kerilpatel.com";
+const PAPER = "https://tijer.org/tijer/viewpaperforall.php?paper=TIJERA001040";
+const EMAIL = "kerilpatel@outlook.com";
+
+describe("ungroundedContacts: what the corpus vouches for", () => {
+  it("passes every link the grounding text actually contains", () => {
+    for (const url of [LUMEN, LOGATOR, PAPER]) {
+      assert.deepEqual(ungroundedContacts(`You can see it at ${url}`), []);
+    }
+  });
+
+  it("passes the owner's real address", () => {
+    assert.deepEqual(ungroundedContacts(`Reach me at ${EMAIL}.`), []);
+  });
+
+  // Sentence punctuation is part of the prose, not of the link. Without
+  // stripping it, every link at the end of a sentence reads as invented and
+  // the guardrail blocks the answers it exists to protect.
+  it("ignores punctuation clinging to a link", () => {
+    for (const reply of [
+      `Try ${LUMEN}.`,
+      `Try (${LUMEN})`,
+      `Try ${LUMEN}, then the other one`,
+      `Try ${LUMEN}!`,
+      `Is it ${LUMEN}?`,
+      `Mail ${EMAIL}.`,
+    ]) {
+      assert.deepEqual(ungroundedContacts(reply), [], reply);
+    }
+  });
+
+  it("passes a markdown link", () => {
+    assert.deepEqual(
+      ungroundedContacts(`See [Lumen](${LUMEN}) for details.`),
+      [],
+    );
+  });
+
+  // The grounding text names two subdomains and never the site itself, so a
+  // true sentence about the portfolio would otherwise cost the visitor a real
+  // answer.
+  it("passes a parent domain of a grounded host", () => {
+    assert.deepEqual(ungroundedContacts("More on https://kerilpatel.com"), []);
+  });
+
+  it("is case-insensitive about hosts and addresses", () => {
+    assert.deepEqual(
+      ungroundedContacts(
+        `See HTTPS://LUMEN.KERILPATEL.COM or ${EMAIL.toUpperCase()}`,
+      ),
+      [],
+    );
+  });
+});
+
+describe("ungroundedContacts: what it catches", () => {
+  // The three shapes this guardrail exists for. Each is a link or address a
+  // recruiter acts on at once, and each ends in a bounce or a 404.
+  it("catches an invented repository link", () => {
+    assert.deepEqual(
+      ungroundedContacts("Code is at https://github.com/kerilpatel/logator"),
+      ["https://github.com/kerilpatel/logator"],
+    );
+  });
+
+  it("catches an invented profile on a www host", () => {
+    assert.deepEqual(
+      ungroundedContacts("Profile: www.linkedin.com/in/kerilpatel"),
+      ["www.linkedin.com/in/kerilpatel"],
+    );
+  });
+
+  it("catches an invented address", () => {
+    assert.deepEqual(ungroundedContacts("Mail keril@gmail.com instead."), [
+      "keril@gmail.com",
+    ]);
+  });
+
+  // Parenthood runs one way only. A parent of a grounded host is grounded;
+  // inventing a new subdomain is not grounded by its parent existing.
+  it("catches a sibling subdomain of a grounded host", () => {
+    assert.deepEqual(
+      ungroundedContacts("Blog at https://blog.kerilpatel.com"),
+      ["https://blog.kerilpatel.com"],
+    );
+  });
+
+  it("catches an address on the owner's own domain", () => {
+    assert.deepEqual(ungroundedContacts("Try contact@kerilpatel.com"), [
+      "contact@kerilpatel.com",
+    ]);
+  });
+
+  it("reports several, deduplicated, in the order found", () => {
+    const reply = `Repos at https://github.com/keril, mail keril@gmail.com, more at https://github.com/keril`;
+    assert.deepEqual(ungroundedContacts(reply), [
+      "https://github.com/keril",
+      "keril@gmail.com",
+    ]);
+  });
+
+  it("still reports the invented link in a reply that also has a real one", () => {
+    assert.deepEqual(
+      ungroundedContacts(
+        `Live at ${LUMEN} and the code at https://github.com/x`,
+      ),
+      ["https://github.com/x"],
+    );
+  });
+});
+
+describe("ungroundedContacts: what it deliberately does not catch", () => {
+  // Host level, not whole URL. Matching paths would reject every legitimate
+  // deep link added to the site after the corpus was last written; a wrong
+  // path on the owner's own domain is also a far smaller error than a link to
+  // somebody else's site entirely.
+  it("allows an unknown path on a grounded host", () => {
+    assert.deepEqual(
+      ungroundedContacts(`Pricing at ${LUMEN}/pricing/enterprise`),
+      [],
+    );
+  });
+
+  // A bare host cannot be found in prose without matching ordinary technical
+  // writing too, and the false positives would cost real answers.
+  it("does not look for bare hostnames", () => {
+    assert.deepEqual(ungroundedContacts("Code is at github.com/keril"), []);
+  });
+});
+
+describe("ungroundedContacts: prose that must not trip it", () => {
+  // The reason bare hostnames are out of scope: these all read as hosts to a
+  // pattern permissive enough to catch one.
+  it("passes dotted technical names", () => {
+    assert.deepEqual(
+      ungroundedContacts(
+        "Built with Node.js, React 19 and Next.js 16.4.5; see src/lib/config.ts.",
+      ),
+      [],
+    );
+  });
+
+  it("passes version strings", () => {
+    assert.deepEqual(
+      ungroundedContacts(
+        "Upgraded from v1.2.3 to v2.0.0 in the 2024.1 release.",
+      ),
+      [],
+    );
+  });
+
+  it("passes an ordinary answer with no links at all", () => {
+    assert.deepEqual(
+      ungroundedContacts(
+        "I worked at Infosys as a Systems Engineer for two years.",
+      ),
+      [],
+    );
+  });
+
+  it("passes an empty reply", () => {
+    assert.deepEqual(ungroundedContacts(""), []);
+  });
+
+  // A stray scheme is a typo, not a claim about where to find the owner.
+  it("ignores an unparseable match", () => {
+    assert.deepEqual(ungroundedContacts("Something broke: https://"), []);
+  });
+});

@@ -39,6 +39,20 @@ const FAIL_SENTINEL = "__fail__";
  */
 const TRUNCATE_SENTINEL = "__truncate__";
 const FILTER_SENTINEL = "__filter__";
+
+/**
+ * `__ungrounded__` answers with an invented link, which is the one reply shape
+ * the real model is asked never to produce and might anyway. Nothing else can
+ * exercise the output guardrail: every other ending here is a well-behaved
+ * answer, and the guardrail only fires on content.
+ */
+const UNGROUNDED_SENTINEL = "__ungrounded__";
+const UNGROUNDED_WORDS = [
+  "You can ",
+  "find the ",
+  "code at ",
+  "https://github.com/kerilpatel/logator",
+];
 const AZURE_ERROR = {
   error: {
     message:
@@ -71,7 +85,12 @@ const finalChunk = (reason) =>
     choices: [{ index: 0, delta: {}, finish_reason: reason }],
   })}\n\n`;
 
-const wholeReply = (reason) => ({
+/** Which reply body to send. The invented link is split across several
+ *  chunks on purpose: a streamed URL arrives in pieces, and a guardrail that
+ *  inspected chunks rather than the assembled reply would never see it. */
+const words = (invented) => (invented ? UNGROUNDED_WORDS : WORDS);
+
+const wholeReply = (reason, invented) => ({
   id: "stub",
   object: "chat.completion",
   created: 0,
@@ -83,7 +102,7 @@ const wholeReply = (reason) => ({
         role: "assistant",
         // A filtered completion carries no content - which is exactly why it
         // used to be reported as an empty-completion upstream failure.
-        content: reason === "content_filter" ? null : WORDS.join(""),
+        content: reason === "content_filter" ? null : words(invented).join(""),
       },
       finish_reason: reason,
     },
@@ -170,6 +189,7 @@ http
     let wantsStream = false;
     let shouldFail = false;
     let finishReason = "stop";
+    let ungrounded = false;
     try {
       const parsed = JSON.parse(raw);
       wantsStream = parsed.stream === true;
@@ -185,6 +205,7 @@ http
           (m) => typeof m.content === "string" && m.content.includes(sentinel),
         );
       shouldFail = asked(FAIL_SENTINEL);
+      ungrounded = asked(UNGROUNDED_SENTINEL);
       finishReason = asked(FILTER_SENTINEL)
         ? "content_filter"
         : asked(TRUNCATE_SENTINEL)
@@ -202,7 +223,7 @@ http
 
     if (!wantsStream) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(wholeReply(finishReason)));
+      res.end(JSON.stringify(wholeReply(finishReason, ungrounded)));
       return;
     }
 
@@ -212,8 +233,8 @@ http
     });
     // A filtered stream is blocked before any text, so it sends the reason
     // and nothing else.
-    const words = finishReason === "content_filter" ? [] : WORDS;
-    for (const word of words) {
+    const body = finishReason === "content_filter" ? [] : words(ungrounded);
+    for (const word of body) {
       if (res.writableEnded || res.destroyed) return;
       res.write(streamChunk(word));
       await new Promise((resolve) => setTimeout(resolve, delayMs));

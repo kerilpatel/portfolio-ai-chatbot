@@ -36,6 +36,10 @@ export type StreamStats = {
    *  need this most: a truncated stream ends with a normal `[DONE]` and looks
    *  exactly like a complete one from the outside. */
   finishReason?: string;
+  /** Invented links or addresses found in the finished reply, if the caller
+   *  passed a check for them. Kept separate from `failed`: the call succeeded,
+   *  the answer is just not servable. */
+  ungrounded?: string[];
   failed: boolean;
   /** The caught error, so the caller can log why without this module needing
    *  to know the SDK's error shape. */
@@ -65,6 +69,7 @@ export async function* streamSSE(
   chunks: AsyncIterable<StreamChunk>,
   stats: StreamStats,
   fallback: string,
+  verify?: (text: string) => string[],
 ): AsyncGenerator<string> {
   try {
     for await (const chunk of chunks) {
@@ -88,6 +93,24 @@ export async function* streamSSE(
 
     if (stats.text.length === 0) {
       throw new Error("Empty stream from Azure OpenAI");
+    }
+
+    // Checked here because there is nowhere later: `[DONE]` terminates the
+    // stream and a frame after it is not part of the reply. Passed in rather
+    // than imported, so this module stays framing-only and testable without
+    // the corpus.
+    //
+    // The honest limit of doing this on a stream: the tokens are already
+    // sent. The error frame says "show this instead", the same contract the
+    // mid-stream failure path uses, so the client replaces the bubble - but
+    // the visitor may have read the invented link in the second before it
+    // went. Preventing that means buffering the whole reply before sending
+    // any of it, which is exactly what streaming exists not to do. The
+    // non-streamed path has no such gap and withholds the reply outright.
+    const ungrounded = verify?.(stats.text) ?? [];
+    if (ungrounded.length > 0) {
+      stats.ungrounded = ungrounded;
+      yield event({ error: fallback });
     }
   } catch (error) {
     stats.failed = true;

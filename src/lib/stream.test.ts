@@ -12,9 +12,13 @@ async function* from(chunks: StreamChunk[]): AsyncIterable<StreamChunk> {
   for (const chunk of chunks) yield chunk;
 }
 
-async function collect(chunks: AsyncIterable<StreamChunk>, stats = newStats()) {
+async function collect(
+  chunks: AsyncIterable<StreamChunk>,
+  stats = newStats(),
+  verify?: (text: string) => string[],
+) {
   const frames: string[] = [];
-  for await (const frame of streamSSE(chunks, stats, FALLBACK)) {
+  for await (const frame of streamSSE(chunks, stats, FALLBACK, verify)) {
     frames.push(frame);
   }
   return { frames, stats };
@@ -195,5 +199,81 @@ describe("streamSSE finish reason", () => {
     ];
     const { stats } = await collect(from(chunks));
     assert.equal(stats.finishReason, "length");
+  });
+});
+
+describe("streamSSE grounding check", () => {
+  const rejects = (bad: string) => (text: string) =>
+    text.includes(bad) ? [bad] : [];
+
+  it("leaves a clean reply untouched", async () => {
+    const { frames, stats } = await collect(
+      from(text("I worked at Infosys.")),
+      newStats(),
+      rejects("github.com"),
+    );
+    assert.equal(stats.ungrounded, undefined);
+    assert.deepEqual(payloads(frames), [{ delta: "I worked at Infosys." }]);
+  });
+
+  // The frames already sent cannot be recalled, so the error frame is how the
+  // client is told to replace the bubble - the same contract the mid-stream
+  // failure path uses.
+  it("appends the fallback frame when the finished reply is ungrounded", async () => {
+    const { frames, stats } = await collect(
+      from(text("Code at ", "https://github.com/x")),
+      newStats(),
+      rejects("https://github.com/x"),
+    );
+    assert.deepEqual(stats.ungrounded, ["https://github.com/x"]);
+    assert.deepEqual(payloads(frames).at(-1), { error: FALLBACK });
+    assert.equal(frames.at(-1), `data: ${SSE_DONE}\n\n`);
+  });
+
+  // Not a failure: the call succeeded and the tokens were real. The route
+  // reports these as separate outcomes, and conflating them here would make
+  // an invented link read as Azure being down.
+  it("does not mark the stream failed", async () => {
+    const { stats } = await collect(
+      from(text("https://github.com/x")),
+      newStats(),
+      rejects("https://github.com/x"),
+    );
+    assert.equal(stats.failed, false);
+    assert.equal(stats.error, undefined);
+  });
+
+  // The check only makes sense on the whole reply: a link arrives split
+  // across token boundaries, and no single chunk contains it.
+  it("checks the assembled reply, not individual chunks", async () => {
+    const parts = ["https://git", "hub.com", "/keril"];
+    const seen: string[] = [];
+    await collect(from(text(...parts)), newStats(), (t) => {
+      seen.push(t);
+      return [];
+    });
+    assert.equal(seen.length, 1, "called once, after the stream");
+    assert.equal(seen[0], "https://github.com/keril");
+  });
+
+  it("is optional: no check means no change in behaviour", async () => {
+    const { frames, stats } = await collect(from(text("anything at all")));
+    assert.equal(stats.ungrounded, undefined);
+    assert.deepEqual(payloads(frames), [{ delta: "anything at all" }]);
+  });
+
+  it("is not reached when the stream failed outright", async () => {
+    let called = false;
+    async function* breaks(): AsyncIterable<StreamChunk> {
+      yield* text("partial");
+      throw new Error("boom");
+    }
+    const { stats } = await collect(breaks(), newStats(), () => {
+      called = true;
+      return ["x"];
+    });
+    assert.equal(called, false);
+    assert.equal(stats.failed, true);
+    assert.equal(stats.ungrounded, undefined);
   });
 });

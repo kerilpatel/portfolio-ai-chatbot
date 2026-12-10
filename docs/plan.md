@@ -82,7 +82,7 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 
 1. **System prompt scoping:** Strictly boxes the assistant into the owner's professional identity; explicitly instructed to decline/redirect off-topic or inappropriate requests.
 2. **Azure AI Content Safety:** Attach directly to the Foundry deployment to catch harmful/abusive input before it reaches the model.
-3. **Output grounding:** Model must stay grounded to actual retrieved content; instructed to say "I don't have that information" rather than inventing claims/credentials.
+3. **Output grounding:** Model must stay grounded to actual retrieved content; instructed to say "I don't have that information" rather than inventing claims/credentials. Enforced in code for the part that can be: `src/lib/grounding.ts` rejects a reply carrying a link or address the grounding text does not vouch for. The rest - whether the _facts_ are grounded - needs a judge model and stays with the offline eval suite.
 4. **Rate limiting per visitor:** Prevent spam/abuse from inflating token costs.
 
 ---
@@ -458,6 +458,51 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       `__fail__`. Verified by putting the precedence back the wrong way round
       and watching the filtered-stream check fail, and by reading the reason
       after the delta check, which fails four of the six new unit tests.
+- [x] Output grounding enforced in code, not just requested in the prompt.
+      Layer 3 of the four guardrail layers was the only one with no
+      implementation at all: a sentence asking the model not to invent things,
+      and nothing checking whether it complied. Layer 2 needs an Azure
+      resource; this needed nothing but a decision about what is checkable.
+      Facts need a judge model, which is the offline suite's job. Links and
+      addresses do not: `about-me.ts` and the corpus contain exactly three
+      URLs and one address between them, so the set is closed and anything
+      else in a reply was invented. Singled out because of what the visitor
+      does with it - a slightly wrong date is absorbed and forgotten, while a
+      fabricated address or link is acted on immediately, and the recruiter
+      who mails it gets a bounce with the owner's name on it. Of the
+      hallucinations available here it has the shortest path to a lost
+      opportunity.
+      Two limits chosen deliberately, both of which give something up. Host
+      level rather than whole-URL: `https://github.com/keril/logator` is
+      caught and `https://lumen.kerilpatel.com/pricing` is not, because a
+      wrong host is always a fabrication while matching paths would reject
+      every legitimate deep link added to the site after the corpus was last
+      written. And scheme-qualified or `www.` links only - a pattern loose
+      enough to catch `github.com/keril` in prose also matches `Node.js`,
+      `src/lib/config.ts` and `v1.2.3`, and those false positives would cost
+      real answers. Parents of a grounded host are grounded, since the corpus
+      names two subdomains of the owner's site and never the site itself, so
+      "more on kerilpatel.com" would otherwise be blocked - a true sentence.
+      The relation is one-way: `blog.kerilpatel.com` is still invented.
+      The streamed path cannot honour this fully and says so. The tokens are
+      already sent, so the guardrail appends the same error frame the
+      mid-stream failure path uses and the client replaces the bubble - but
+      the visitor may have read the link in the second before it went.
+      Closing that gap means buffering the whole reply before sending any of
+      it, which removes the only reason to stream. Stated rather than hidden.
+      The reply is withheld whole rather than edited: cutting a sentence out
+      of the middle does not improve it, and the redirect - "how about
+      scheduling a call or dropping me an email" - is exactly the right thing
+      to say when the bot cannot be trusted on how to reach the owner. The
+      count goes in the log as `ungroundedLinks`; the offending text goes to
+      stderr, so diagnosing one does not require the request log to start
+      carrying answers.
+      Verified by removing each half and rerunning: dropping the non-streamed
+      check fails six smoke checks including the one asserting the link never
+      reaches the visitor, and not passing the check to `streamSSE` fails two.
+      One of those two runs first reported a clean pass because the edit had
+      not applied - caught by grepping for the edit before trusting the
+      result, which is now the habit.
 - [ ] Implement `src/lib/cache` (semantic cache) - needs embeddings too.
 - [x] Health endpoint (`GET /api/health`) for the deployment probe, reporting
       absent settings and present-but-malformed ones separately.

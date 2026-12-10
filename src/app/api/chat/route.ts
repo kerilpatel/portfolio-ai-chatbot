@@ -12,6 +12,7 @@ import {
   timeoutMs,
 } from "@/lib/config";
 import { corsHeaders } from "@/lib/cors";
+import { ungroundedContacts } from "@/lib/grounding";
 import { parseHistory } from "@/lib/history";
 import { buildMessages } from "@/lib/messages";
 import {
@@ -297,11 +298,17 @@ export async function POST(req: NextRequest) {
       });
 
       const encoder = new TextEncoder();
-      const frames = streamSSE(upstream, stats, FALLBACK_REPLY);
+      const frames = streamSSE(
+        upstream,
+        stats,
+        FALLBACK_REPLY,
+        ungroundedContacts,
+      );
 
       /** Shared by every ending, so they cannot drift apart. */
       const logStream = (
-        outcome: "ok" | "filtered" | "upstream_error" | "client_closed",
+        outcome:
+          "ok" | "filtered" | "ungrounded" | "upstream_error" | "client_closed",
       ) =>
         logRequest(client, {
           outcome,
@@ -316,6 +323,7 @@ export async function POST(req: NextRequest) {
           completionTokens: stats.completionTokens,
           cachedTokens: stats.cachedTokens,
           finishReason: stats.finishReason,
+          ungroundedLinks: stats.ungrounded?.length,
           ...(stats.failed ? upstreamFields(stats.error) : {}),
         });
 
@@ -339,12 +347,25 @@ export async function POST(req: NextRequest) {
             // blocked stream as `upstream_error`: the same misdiagnosis this
             // change removes from the non-streamed path, one path over. When a
             // reason explains the emptiness, the reason wins.
+            if (stats.ungrounded?.length) {
+              // Named on stderr, not in the request log - see
+              // `RequestLog.ungroundedLinks`. Worth having: the only way to
+              // tell whether the prompt needs tightening or the corpus needs
+              // a link it is missing is to see what the model reached for.
+              console.warn(
+                "[api/chat] ungrounded in streamed reply -",
+                stats.ungrounded.join(" "),
+              );
+            }
+
             logStream(
               stats.finishReason === "content_filter"
                 ? "filtered"
                 : stats.failed
                   ? "upstream_error"
-                  : "ok",
+                  : stats.ungrounded?.length
+                    ? "ungrounded"
+                    : "ok",
             );
             controller.close();
             return;
@@ -383,7 +404,11 @@ export async function POST(req: NextRequest) {
 
     /** Shared by the two served endings below - same fields, different
      *  outcome, so a filtered reply still reports its token spend. */
-    const logCompletion = (outcome: "ok" | "filtered", status: number) =>
+    const logCompletion = (
+      outcome: "ok" | "filtered" | "ungrounded",
+      status: number,
+      ungroundedLinks?: number,
+    ) =>
       logRequest(client, {
         outcome,
         status,
@@ -397,6 +422,7 @@ export async function POST(req: NextRequest) {
         completionTokens: completion.usage?.completion_tokens,
         cachedTokens: completion.usage?.prompt_tokens_details?.cached_tokens,
         finishReason,
+        ungroundedLinks,
       });
 
     // Checked before the empty-answer throw, because that is where this used
@@ -424,6 +450,20 @@ export async function POST(req: NextRequest) {
       throw new Error(
         `Empty completion from Azure OpenAI (finish_reason: ${finishReason})`,
       );
+    }
+
+    // Guardrail layer 3, enforced rather than requested. The prompt asks the
+    // model not to invent things; this is the part of that promise a machine
+    // can keep. Withheld whole rather than edited: a reply is not improved by
+    // deleting a sentence out of the middle of it, and the fallback text -
+    // "how about scheduling a call or dropping me an email" - is exactly the
+    // right thing to say when the bot cannot be trusted on how to reach the
+    // owner.
+    const ungrounded = ungroundedContacts(answer);
+    if (ungrounded.length > 0) {
+      console.warn("[api/chat] ungrounded in reply -", ungrounded.join(" "));
+      logCompletion("ungrounded", 200, ungrounded.length);
+      return reply({ reply: FALLBACK_REPLY }, 200);
     }
 
     logCompletion("ok", 200);

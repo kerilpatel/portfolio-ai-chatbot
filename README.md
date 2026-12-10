@@ -294,10 +294,51 @@ origins. A request from anywhere else is still served, but without the
 never `*`, and if `ALLOWED_ORIGIN` is unset no browser origin is allowed.
 Every response sends `Vary: Origin` so shared caches stay correct.
 
+## Output grounding
+
+Plan section 5 lists output grounding as a guardrail layer, but it was only a
+sentence in the system prompt asking the model not to invent things - a
+request, with nothing checking whether it was honoured. Whether an answer's
+_facts_ are grounded needs a judge model, which is what the offline eval suite
+is for. One class of claim needs no judge: links and addresses are a closed
+set. `src/lib/grounding.ts` builds an allowlist from the same two sources the
+prompt is built from - `about-me.ts` and the corpus - which between them
+contain exactly three URLs and one address. Anything else in a reply was
+invented.
+
+This class is worth singling out because of what the visitor does with it. A
+slightly wrong date is absorbed and forgotten; a fabricated URL or address is
+acted on immediately, and the recruiter who mails `keril@gmail.com` or clicks
+a made-up GitHub link gets a bounce or a 404 with the owner's name on it.
+
+Two deliberate limits. The check is at **host** level, so
+`https://github.com/keril/logator` is caught and
+`https://lumen.kerilpatel.com/pricing` is not: a wrong host is always a
+fabrication, while matching whole URLs would reject every legitimate deep link
+added to the site after the corpus was last written. And only
+scheme-qualified or `www.` links are looked for, because a pattern loose enough
+to find `github.com/keril` in prose also matches `Node.js`, `src/lib/config.ts`
+and `v1.2.3` - false positives that cost real answers. A parent domain of a
+grounded host is grounded (`kerilpatel.com`, since the corpus names two
+subdomains of it and never the site itself); a sibling is not.
+
+On the non-streamed path the reply is withheld whole, not edited - a reply is
+not improved by cutting a sentence out of the middle of it. Streaming cannot
+withhold anything: the tokens are already sent, so the guardrail appends the
+same `data: {"error":"..."}` frame the mid-stream failure path uses, telling
+the client to show the redirect instead. The visitor may still have read the
+invented link in the second before it went. Closing that gap means buffering
+the whole reply before sending any of it, which is what streaming exists not
+to do, so the gap is stated rather than hidden.
+
+The log carries `ungroundedLinks`, a count. The offending text goes to stderr
+instead: diagnosing one invented link should not require the structured log to
+start carrying answer text.
+
 ## How a request ends
 
 Every request logs one JSON line with an `outcome` - `ok`, `bad_request`,
-`rate_limited`, `misconfigured`, `client_closed`, `filtered` or
+`rate_limited`, `misconfigured`, `client_closed`, `filtered`, `ungrounded` or
 `upstream_error` - plus a `finishReason` whenever a completion came back at
 all. The two answer different questions and neither substitutes for the other:
 `outcome` says whether the request was served, `finishReason` says whether the
@@ -318,6 +359,11 @@ no fault, because a locally thrown error has no status, code or param to
 report. That reads as Azure being down, and the implied fix is a retry that
 would be filtered identically. It is the client-side half of the Content
 Safety work - the half that needs no Azure resource.
+
+`ungrounded` is the output guardrail firing: the reply contained a link or
+email address the grounding text does not vouch for, so it was withheld and
+the visitor got the contact redirect instead. See
+[Output grounding](#output-grounding).
 
 On the streamed path the reason is checked before the failure flag, which is
 load-bearing rather than stylistic. A stream blocked before its first token

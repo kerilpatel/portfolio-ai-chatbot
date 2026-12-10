@@ -26,6 +26,11 @@ export type Outcome =
    *  it used to land in `upstream_error`, where it read as Azure being down
    *  and invited a retry that would be filtered identically. */
   | "filtered"
+  /** The model put a link or address in the reply that the grounding text
+   *  does not vouch for, so the reply was withheld - see `grounding.ts`.
+   *  Distinct from `filtered`, which is Azure's judgement, and from
+   *  `upstream_error`: the call succeeded and the answer was unusable. */
+  | "ungrounded"
   | "upstream_error";
 
 export type RequestLog = {
@@ -72,6 +77,16 @@ export type RequestLog = {
    * question: whether the request was served. A truncated answer was served.
    */
   finishReason?: string;
+  /**
+   * How many invented links or addresses were found in the reply.
+   *
+   * The count only. The offending text is model output rather than anything
+   * the visitor wrote, so logging it would not breach this module's rule
+   * directly - but it is still reply text, and the rule is worth keeping
+   * sharp. It goes to stderr instead, where diagnosing one invented link does
+   * not require the structured log to start carrying answers.
+   */
+  ungroundedLinks?: number;
   /** Why the upstream call failed - see `upstreamFields`. */
   upstreamStatus?: number;
   upstreamCode?: string;

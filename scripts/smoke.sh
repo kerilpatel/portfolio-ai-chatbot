@@ -99,6 +99,10 @@ out = pathlib.Path(sys.argv[1])
 (out / "filtered-stream.json").write_text(
     json.dumps({"message": "__filter__", "stream": True})
 )
+(out / "ungrounded.json").write_text(json.dumps({"message": "__ungrounded__"}))
+(out / "ungrounded-stream.json").write_text(
+    json.dumps({"message": "__ungrounded__", "stream": True})
+)
 (out / "retrieves.json").write_text(
     json.dumps({"message": "Have you won any awards?"})
 )
@@ -471,6 +475,67 @@ check "a filtered stream is logged as filtered" 2 \
 # something went wrong says nothing by its absence.
 check "an ordinary reply reports finishing normally" 0 \
   "$([[ "$(grep -c '"finishReason":"stop"' "$STREAM_LOG")" -ge 1 ]] && echo 0 || echo 1)"
+
+echo
+echo "output grounding"
+
+# Guardrail layer 3 was a sentence in the system prompt and nothing else: a
+# request to the model, with no check that it was honoured. Links and addresses
+# are the part a machine can check, because the grounding text contains
+# exactly three URLs and one address - anything else was invented.
+#
+# The stub answers these two with "You can find the code at
+# https://github.com/kerilpatel/logator", split across chunks on the streamed
+# path so a guardrail inspecting chunks instead of the assembled reply would
+# miss it.
+UNGROUNDED="$(stopped ungrounded.json)"
+sleep 1
+
+check "an ungrounded reply still answers 200" 200 \
+  "$(printf '%s' "$UNGROUNDED" | tail -1)"
+# Withheld whole, not edited: a reply is not improved by cutting a sentence
+# out of the middle, and the redirect is the right thing to say when the bot
+# cannot be trusted on how to reach the owner.
+check "the invented link never reaches the visitor" 0 \
+  "$(printf '%s' "$UNGROUNDED" | grep -c 'github.com')"
+check "the visitor gets the redirect instead" 1 \
+  "$(printf '%s' "$UNGROUNDED" | grep -c 'scheduling a call')"
+check "an ungrounded reply is logged as ungrounded" 1 \
+  "$(grep -c '"outcome":"ungrounded"' "$STREAM_LOG")"
+check "the log counts what was invented" 1 \
+  "$(grep '"outcome":"ungrounded"' "$STREAM_LOG" | grep -c '"ungroundedLinks":1')"
+# The count goes in the log line; the link itself goes to stderr, so
+# diagnosing one does not require the structured log to carry answer text.
+check "the log line carries no reply text" 0 \
+  "$(grep '"event":"chat_request"' "$STREAM_LOG" | grep -c 'github.com')"
+check "stderr names the invented link" 1 \
+  "$(grep -c 'ungrounded in reply - https://github.com/kerilpatel/logator' "$STREAM_LOG")"
+# It is the guardrail talking, not a fault. Reporting it as an upstream error
+# would send someone to look at Azure.
+check "an ungrounded reply is not an upstream error" 0 \
+  "$(grep '"outcome":"ungrounded"' "$STREAM_LOG" | grep -c '"status":502')"
+
+# On a stream the tokens are already sent, so the guardrail cannot withhold
+# them - it appends the same error frame the failure path uses, telling the
+# client to show the redirect instead. The deltas are still in the transcript;
+# that gap is the price of streaming and is documented rather than hidden.
+UNGROUNDED_STREAM="$(curl -s -N --max-time 12 -X POST "${STREAM_BASE}/api/chat" \
+  -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
+  --data-binary "@${FIXTURES}/ungrounded-stream.json")"
+sleep 1
+
+check "an ungrounded stream ends with the redirect frame" 1 \
+  "$(printf '%s' "$UNGROUNDED_STREAM" | grep -c '"error":"Seems like')"
+check "an ungrounded stream is logged as ungrounded" 2 \
+  "$(grep -c '"outcome":"ungrounded"' "$STREAM_LOG")"
+check "an ungrounded stream is not logged as failed" 0 \
+  "$(grep '"outcome":"ungrounded"' "$STREAM_LOG" | grep -c 'upstreamStatus')"
+
+# And the ordinary reply is still served untouched. A guardrail that blocked
+# everything would pass every check above.
+ORDINARY="$(stopped plain.json)"
+check "an ordinary reply is still served" 1 \
+  "$(printf '%s' "$ORDINARY" | grep -c 'from the stub upstream')"
 
 echo
 echo "azure api surface"
