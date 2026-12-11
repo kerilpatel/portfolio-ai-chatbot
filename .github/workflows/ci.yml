@@ -39,6 +39,11 @@ jobs:
       - name: Audit all dependencies (advisory only)
         run: npm audit || true
 
+      # Cheapest check here and the only one that was missing, so formatting
+      # drift could land on main while every other gate stayed green. It runs
+      # before lint because it is the fastest way to fail.
+      - run: npm run format:check
+
       - run: npm run lint
 
       - run: npm run typecheck
