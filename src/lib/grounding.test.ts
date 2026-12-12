@@ -174,3 +174,58 @@ describe("ungroundedContacts: prose that must not trip it", () => {
     assert.deepEqual(ungroundedContacts("Something broke: https://"), []);
   });
 });
+
+describe("the allowlist itself", () => {
+  // The guardrail's failure mode is silent and inverted. If the extraction
+  // pattern stops matching - a corpus reformat, a markdown link style change -
+  // the allowlist empties, every real link reads as invented, and the service
+  // withholds correct answers while every other check stays green. Nothing
+  // else in the suite would notice: the other cases here assert specific
+  // links pass, which an empty allowlist also fails, but only this one says
+  // why.
+  it("is populated from the corpus, not empty", () => {
+    const vouched = [
+      "https://lumen.kerilpatel.com",
+      "https://logator.kerilpatel.com",
+      "https://tijer.org/tijer/viewpaperforall.php?paper=TIJERA001040",
+      "kerilpatel@outlook.com",
+    ];
+    for (const item of vouched) {
+      assert.deepEqual(
+        ungroundedContacts(`Reference: ${item}`),
+        [],
+        `${item} is in the grounding text and must be allowed - an empty ` +
+          `allowlist blocks every real link instead of none`,
+      );
+    }
+  });
+
+  // And the converse, so the test above cannot be satisfied by a check that
+  // allows everything. A guardrail that passes all input is the other silent
+  // failure, and it looks identical in CI.
+  it("still rejects something", () => {
+    assert.deepEqual(ungroundedContacts("See https://example.com/keril"), [
+      "https://example.com/keril",
+    ]);
+  });
+});
+
+describe("the eval datasets stay groundable", () => {
+  // A rubric is an instruction to the judge about what a good answer contains.
+  // If one cites a link or address the corpus cannot justify, the eval starts
+  // rewarding exactly the hallucination the guardrail blocks: the model is
+  // graded down for omitting it, and marked `ungrounded` in production for
+  // including it. Cheap to check, and the two files are edited by hand.
+  it("cite no link or address the corpus cannot vouch for", async () => {
+    const { readFile } = await import("node:fs/promises");
+    for (const file of [
+      "eval/golden-dataset.csv",
+      "eval/followup-dataset.csv",
+    ]) {
+      const text = await readFile(new URL(`../../${file}`, import.meta.url), {
+        encoding: "utf8",
+      });
+      assert.deepEqual(ungroundedContacts(text), [], file);
+    }
+  });
+});
