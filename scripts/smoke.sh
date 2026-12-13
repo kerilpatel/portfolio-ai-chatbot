@@ -89,6 +89,13 @@ out = pathlib.Path(sys.argv[1])
     json.dumps({"message": "hi", "history": [{"role": "user", "content": "x"}] * 50})
 )
 (out / "stream.json").write_text(json.dumps({"message": "hi", "stream": True}))
+# The cancellation test needs a question nothing else asks. Adding the reply
+# cache made this load-bearing: it reused `stream.json`, which the completed
+# stream above had just cached, so the request was answered instantly and
+# there was nothing left to cancel. The check went quiet rather than wrong.
+(out / "abort-stream.json").write_text(
+    json.dumps({"message": "What did you study at university?", "stream": True})
+)
 (out / "plain.json").write_text(json.dumps({"message": "hi"}))
 (out / "upstream-fail.json").write_text(json.dumps({"message": "__fail__"}))
 (out / "truncated.json").write_text(json.dumps({"message": "__truncate__"}))
@@ -100,6 +107,29 @@ out = pathlib.Path(sys.argv[1])
     json.dumps({"message": "__filter__", "stream": True})
 )
 (out / "ungrounded.json").write_text(json.dumps({"message": "__ungrounded__"}))
+# Distinct questions, because earlier phases have already warmed the cache
+# for "hi" and a check that cannot tell a fresh miss from an existing entry
+# proves nothing.
+(out / "cache-a.json").write_text(
+    json.dumps({"message": "Which databases have you worked with?"})
+)
+(out / "cache-a-spaced.json").write_text(
+    json.dumps({"message": "  which DATABASES   have you worked with  "})
+)
+(out / "cache-b.json").write_text(
+    json.dumps({"message": "Which cloud platforms have you used?"})
+)
+(out / "cache-b-followup.json").write_text(
+    json.dumps(
+        {
+            "message": "Which cloud platforms have you used?",
+            "history": [{"role": "user", "content": "Tell me about your stack."}],
+        }
+    )
+)
+(out / "cache-stream.json").write_text(
+    json.dumps({"message": "What testing do you write?", "stream": True})
+)
 (out / "ungrounded-stream.json").write_text(
     json.dumps({"message": "__ungrounded__", "stream": True})
 )
@@ -311,12 +341,21 @@ check "completed stream adds one ok line" "$((OK_BEFORE + 1))" \
 
 # Disconnect partway. Without a cancel handler on the response stream this
 # logged nothing at all, while the upstream kept generating tokens.
+#
+# Its own question, not the one streamed above: a cached reply arrives in a
+# single frame with nothing left to interrupt, so reusing a warmed question
+# silently retires this check instead of failing it.
+HITS_BEFORE_ABORT="$(grep -c '"cacheHit":true' "$STREAM_LOG" || true)"
 curl -s -N --max-time 1 -X POST "${STREAM_BASE}/api/chat" \
   -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
-  --data-binary "@${FIXTURES}/stream.json" > /dev/null 2>&1 || true
+  --data-binary "@${FIXTURES}/abort-stream.json" > /dev/null 2>&1 || true
 sleep 3
 check "aborted stream logs client_closed" 1 \
   "$(grep -c '"outcome":"client_closed"' "$STREAM_LOG" | head -1)"
+# States the condition the check above depends on, so the day someone points
+# it at a warmed question this fails loudly rather than passing vacuously.
+check "the aborted request was not served from cache" "$HITS_BEFORE_ABORT" \
+  "$(grep -c '"cacheHit":true' "$STREAM_LOG" || true)"
 
 # An upstream rejection must reach the log with enough detail to name the
 # fault. This exact error - a newer deployment refusing max_tokens - is the
@@ -536,6 +575,90 @@ check "an ungrounded stream is not logged as failed" 0 \
 ORDINARY="$(stopped plain.json)"
 check "an ordinary reply is still served" 1 \
   "$(printf '%s' "$ORDINARY" | grep -c 'from the stub upstream')"
+
+echo
+echo "reply cache"
+
+# Most visitors ask a small set of recurring questions, so answering each one
+# with a model call is the clearest waste here. What needs checking is not that
+# the cache returns something - it is that it returns something *correct*, and
+# that the replies which must never be reused are not stored.
+hits() { grep -c '"cacheHit":true' "$STREAM_LOG"; }
+
+BEFORE_HITS="$(hits)"
+FIRST="$(stopped cache-a.json)"
+sleep 1
+check "a first ask is not a hit" "$BEFORE_HITS" "$(hits)"
+
+SECOND="$(stopped cache-a.json)"
+sleep 1
+check "the same question again is a hit" "$((BEFORE_HITS + 1))" "$(hits)"
+# The point of the whole exercise: same answer, not merely a fast one.
+check "the cached reply matches the first" \
+  "$(printf '%s' "$FIRST" | sed '$d')" "$(printf '%s' "$SECOND" | sed '$d')"
+# A hit spends nothing, so the token fields must be absent - otherwise the
+# logs would report spend that never happened.
+check "a hit reports no token spend" 0 \
+  "$(grep '"cacheHit":true' "$STREAM_LOG" | grep -c 'promptTokens')"
+
+# Case and spacing are the same question. Anything beyond that is the semantic
+# stage's job and is deliberately not folded here.
+stopped cache-a-spaced.json > /dev/null
+sleep 1
+check "case and spacing reach the same entry" "$((BEFORE_HITS + 2))" "$(hits)"
+
+# A different question must not collide, which a key that hashed too little
+# would allow.
+stopped cache-b.json > /dev/null
+sleep 1
+check "a different question is a miss" "$((BEFORE_HITS + 2))" "$(hits)"
+
+# The one most easily got wrong and least likely to be noticed: the same
+# question asked as a follow-up has a different conversation behind it, so it
+# must not be answered from the first-turn entry.
+stopped cache-b-followup.json > /dev/null
+sleep 1
+check "the same question in a conversation is a miss" \
+  "$((BEFORE_HITS + 2))" "$(hits)"
+
+# Replies that must never be stored. Each of these looks like a success from
+# the cache's point of view, and each would be served instantly for an hour.
+stopped truncated.json > /dev/null
+stopped truncated.json > /dev/null
+sleep 1
+check "a truncated reply is never cached" "$((BEFORE_HITS + 2))" "$(hits)"
+
+stopped ungrounded.json > /dev/null
+stopped ungrounded.json > /dev/null
+sleep 1
+check "an ungrounded reply is never cached" "$((BEFORE_HITS + 2))" "$(hits)"
+
+stopped filtered.json > /dev/null
+stopped filtered.json > /dev/null
+sleep 1
+check "a filtered reply is never cached" "$((BEFORE_HITS + 2))" "$(hits)"
+
+# Streaming is the main UX path, so a cache that only served the JSON path
+# would almost never fill. A hit is delivered as one frame rather than paced
+# out to imitate generation.
+ask_stream cache-stream.json
+sleep 1
+CACHED_STREAM="$(curl -s -N --max-time 12 -X POST "${STREAM_BASE}/api/chat" \
+  -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
+  --data-binary "@${FIXTURES}/cache-stream.json")"
+sleep 1
+check "a streamed question is served from the cache" \
+  "$((BEFORE_HITS + 3))" "$(hits)"
+check "the cached stream carries the whole reply" 1 \
+  "$(printf '%s' "$CACHED_STREAM" | grep -c 'Hello from the stub upstream.')"
+check "the cached stream still terminates properly" 1 \
+  "$(printf '%s' "$CACHED_STREAM" | grep -c '^data: \[DONE\]')"
+
+# And the probe reports that the cache is doing something. Zero on an instance
+# that has served traffic means every reply is being bought twice, and a hit
+# rate alone cannot tell a cold cache from a broken one.
+check "health reports cached replies" 0 \
+  "$([[ "$(curl -s --max-time 2 "${STREAM_BASE}/api/health" | grep -o '"cachedReplies":[0-9]*' | cut -d: -f2)" -ge 1 ]] && echo 0 || echo 1)"
 
 echo
 echo "azure api surface"

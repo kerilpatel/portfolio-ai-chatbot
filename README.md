@@ -271,7 +271,8 @@ the `200` is already sent, a failure partway through arrives in-band as a
 keeps the plain JSON response.
 
 `GET /api/health` returns `{ status, promptVersion, configured, missing,
-invalid, apiSurface, streamUsage, uptimeSeconds }` for a deployment probe.
+invalid, apiSurface, streamUsage, cachedReplies, uptimeSeconds }` for a
+deployment probe.
 `apiSurface` is `"v1"`, `"dated"` or `null` — the category the configured
 version selects, not the version itself — and `streamUsage` says whether
 streamed replies will carry token totals. Both are reported because the
@@ -293,6 +294,57 @@ origins. A request from anywhere else is still served, but without the
 `Access-Control-Allow-Origin` header, so browsers block it. The header is
 never `*`, and if `ALLOWED_ORIGIN` is unset no browser origin is allowed.
 Every response sends `Vary: Origin` so shared caches stay correct.
+
+## Reply cache
+
+```
+CACHE_TTL_SECONDS=3600   # optional, defaults to an hour
+```
+
+Most visitors ask a small set of recurring questions, so answering "what's
+your current role?" with a model call every time is the clearest waste in the
+service. A repeated question is served from memory instead, and the log line
+carries `cacheHit: true` with no token fields - nothing was spent.
+
+This is the exact-match stage, **not** the semantic cache plan section 4
+describes. That one needs an embedding deployment, and it differs in exactly
+one respect: how a question finds its entry. Everything else - what makes a
+key, when an entry must not be reused, when a reply must not be stored at all
+
+- is identical, and is the part that is actually difficult. A cache that
+  returns the wrong answer quickly is worse than no cache.
+
+**What makes a key.** Everything that can change a correct answer, hashed
+together: the normalised question, `SYSTEM_PROMPT_VERSION`, the deployment
+name, the generation parameters, the forwarded history, and the ids of the
+retrieved chunks. The last two matter most. Chunk ids mean a corpus edit or a
+retrieval-scoring change invalidates on its own, with no version anybody has
+to remember to bump. History means two visitors asking "when did you get it?"
+after different questions cannot share an answer - the easiest thing here to
+get wrong and the hardest to notice, since the reply would be fluent and
+confident and about the wrong certification.
+
+Because the key covers all of that, TTL is not the defence against staleness;
+it guards only what the key cannot see, which is essentially a model updated
+in place behind an unchanged deployment name. Hence an hour by default.
+
+**What is never stored.** Only a reply the model finished (`finish_reason:
+"stop"`). A truncated reply is a defect, and cached it becomes a defect served
+instantly to everyone asking that question for the next hour - no longer even
+visible as a model call anybody is watching. Filtered and ungrounded replies
+are never served, so they cannot be stored either, and a reply with no
+`finish_reason` at all is refused too: a reason we cannot read is not a reason
+to trust the answer.
+
+Streamed hits are delivered as a single frame rather than paced out to imitate
+generation, which would spend the latency the cache just saved on pretending
+the cache is not there.
+
+In memory, so it empties on redeploy and is per-instance - the same tradeoff
+rate limiting makes, acceptable for the same reason: a miss costs a model
+call, which is what would have happened anyway. `cachedReplies` on the health
+probe is how you tell a cold cache from a broken one, since a hit rate alone
+cannot.
 
 ## Output grounding
 
@@ -337,7 +389,9 @@ start carrying answer text.
 
 ## How a request ends
 
-Every request logs one JSON line with an `outcome` - `ok`, `bad_request`,
+A repeated question is answered from the reply cache with no model call - see
+[Reply cache](#reply-cache). Every request logs one JSON line with an
+`outcome` - `ok`, `bad_request`,
 `rate_limited`, `misconfigured`, `client_closed`, `filtered`, `ungrounded` or
 `upstream_error` - plus a `finishReason` whenever a completion came back at
 all. The two answer different questions and neither substitutes for the other:

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AzureOpenAI, OpenAI } from "openai";
 
 import { readBoundedText } from "@/lib/body";
+import { cacheKey, cacheable, getCached, putCached } from "@/lib/cache";
 import {
   MAX_RETRIES,
   apiSurface,
@@ -28,7 +29,7 @@ import {
   identifyClient,
   rateLimitHeaders,
 } from "@/lib/rate-limit";
-import { newStats, streamSSE } from "@/lib/stream";
+import { SSE_DONE, newStats, streamSSE } from "@/lib/stream";
 import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
 
 /** Shown instead of a raw error - see docs/plan.md section 4. */
@@ -246,6 +247,69 @@ export async function POST(req: NextRequest) {
     return reply({ reply: FALLBACK_REPLY }, 502);
   }
 
+  const params = generationParams();
+
+  /**
+   * Keyed on everything that can change a correct answer - see `cacheKey`.
+   * Built here rather than inside the try because a hit means there is no
+   * upstream call to make, and nothing below this point can fail.
+   */
+  const key = cacheKey({
+    question: message,
+    promptVersion: SYSTEM_PROMPT_VERSION,
+    deployment: azureEnv.config.deployment,
+    params,
+    history: history.messages,
+    chunkIds: retrieved.map((chunk) => chunk.id),
+  });
+
+  const cached = getCached(key);
+  if (cached) {
+    logRequest(client, {
+      outcome: "ok",
+      status: 200,
+      latencyMs: Date.now() - startedAt,
+      clientKeySource,
+      promptVersion: SYSTEM_PROMPT_VERSION,
+      messageChars: message.length,
+      historyMessages: history.messages.length,
+      ...retrievalFields(retrieved, usedHistory),
+      // No token fields: nothing was spent. `cacheHit` is what distinguishes
+      // that from Azure declining to report usage.
+      cacheHit: true,
+    });
+
+    // A cached reply is streamed as one frame rather than replayed token by
+    // token. The client's rendering is unchanged, and pacing it out to
+    // imitate generation would spend the latency the cache just saved on
+    // pretending the cache is not there.
+    if (wantsStream === true) {
+      const encoder = new TextEncoder();
+      return new NextResponse(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode(`data: ${JSON.stringify({ delta: cached })}\n\n`),
+            );
+            controller.enqueue(encoder.encode(`data: ${SSE_DONE}\n\n`));
+            controller.close();
+          },
+        }),
+        {
+          status: 200,
+          headers: {
+            ...cors,
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+          },
+        },
+      );
+    }
+
+    return reply({ reply: cached }, 200);
+  }
+
   try {
     // Which client depends on which surface the configured version names -
     // see `apiSurface`. The v1 surface needs the plain `OpenAI` client,
@@ -280,7 +344,7 @@ export async function POST(req: NextRequest) {
     const request = {
       model: azureEnv.config.deployment,
       messages: buildMessages(message, history.messages, retrieved),
-      ...generationParams(),
+      ...params,
     };
 
     if (wantsStream === true) {
@@ -347,6 +411,18 @@ export async function POST(req: NextRequest) {
             // blocked stream as `upstream_error`: the same misdiagnosis this
             // change removes from the non-streamed path, one path over. When a
             // reason explains the emptiness, the reason wins.
+            // Same conditions as the non-streamed path, with the one extra
+            // the stream adds: a visitor who disconnected is handled by
+            // `cancel` below and never reaches here, so a half-received
+            // reply cannot be stored as a whole one.
+            if (
+              !stats.failed &&
+              !stats.ungrounded?.length &&
+              cacheable(stats.finishReason)
+            ) {
+              putCached(key, stats.text);
+            }
+
             if (stats.ungrounded?.length) {
               // Named on stderr, not in the request log - see
               // `RequestLog.ungroundedLinks`. Worth having: the only way to
@@ -465,6 +541,11 @@ export async function POST(req: NextRequest) {
       logCompletion("ungrounded", 200, ungrounded.length);
       return reply({ reply: FALLBACK_REPLY }, 200);
     }
+
+    // Stored only now: past the filter check, past the empty check and past
+    // the grounding check. Every one of those is a reply that must not be
+    // served again, and two of them look like successes from here.
+    if (cacheable(finishReason)) putCached(key, answer);
 
     logCompletion("ok", 200);
     return reply({ reply: answer }, 200);

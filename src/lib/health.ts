@@ -1,3 +1,4 @@
+import { cacheSize } from "./cache.ts";
 import {
   apiSurfaceKind,
   invalidConfig,
@@ -44,6 +45,16 @@ export type Health = {
    * rather than by inspecting logs for an absence.
    */
   streamUsage: boolean;
+  /**
+   * Replies currently held in the in-memory cache.
+   *
+   * A count, never the questions or answers. Here because the cache is
+   * per-instance and empties on redeploy, so "is it doing anything" is a real
+   * question with no other answer: a zero on an instance that has served
+   * traffic means every reply is being bought twice, and the hit rate in the
+   * logs cannot distinguish a cold cache from a broken one.
+   */
+  cachedReplies: number;
   uptimeSeconds: number;
 };
 
@@ -58,6 +69,7 @@ export function health(uptimeSeconds: number): Health {
     missing,
     invalid,
     apiSurface: version ? apiSurfaceKind(version) : null,
+    cachedReplies: cacheSize(),
     streamUsage: supportsStreamOptions(),
     uptimeSeconds: Math.floor(uptimeSeconds),
   };

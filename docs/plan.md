@@ -168,7 +168,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [ ] Set `TRUSTED_PROXY_HOPS` to match the chosen hosting: 1 for App Service
       or a Static Web App taking traffic directly, 2 behind Front Door. Too
       high and a caller can spoof their identity again.
-- [ ] Set semantic cache similarity threshold and TTL policy.
+- [ ] Set the semantic cache similarity threshold. TTL is settled - an hour,
+      `CACHE_TTL_SECONDS`, with the reasoning recorded under the cache item
+      below: the key does the invalidation, so TTL only covers what the key
+      cannot see. The threshold still needs embeddings to measure against.
 - [x] CI on every push/PR: lint, typecheck, test, build, smoke (no secrets
       needed). The smoke script boots the app and asserts every documented
       status code, replacing a month of running those checks by hand.
@@ -503,7 +506,48 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       One of those two runs first reported a clean pass because the edit had
       not applied - caught by grepping for the edit before trusting the
       result, which is now the habit.
-- [ ] Implement `src/lib/cache` (semantic cache) - needs embeddings too.
+- [x] Implemented `src/lib/cache.ts` - the exact-match stage, with the keying
+      and storage policy the semantic stage will reuse unchanged. The item
+      used to read "needs embeddings too", which was true of the lookup and
+      only of the lookup. What decides whether a cached answer is _safe to
+      serve_ needs no vectors, and it is the part that can be got wrong
+      quietly: a cache that returns the wrong answer fast is worse than no
+      cache. Lookup is the piece embeddings replace later.
+      The key hashes everything that can change a correct answer: the
+      normalised question, `SYSTEM_PROMPT_VERSION`, the deployment, the
+      generation parameters, the forwarded history and the retrieved chunk
+      ids. The last two carry the most weight. Chunk ids make a corpus edit or
+      a retrieval-scoring change invalidate by themselves, with no version to
+      remember to bump - which matters here, since scoring has changed four
+      times in three weeks. History separates "when did you get it?" asked
+      after one question from the same words asked after another; without it
+      the reply would be fluent, confident and about the wrong certification,
+      and nothing in the logs would look unusual.
+      Because the key covers that, TTL is not the staleness defence - it
+      guards only what the key cannot see, which is about one thing: a model
+      replaced in place behind an unchanged deployment name. An hour, env
+      overridable, which also settles the TTL half of the policy item above.
+      Only a reply the model finished is stored. A truncated one is a defect,
+      and cached it is a defect served instantly for an hour to everyone who
+      asks - and no longer visible as a model call anybody is watching.
+      Filtered and ungrounded replies are never served so cannot be stored;
+      an absent `finish_reason` is refused too, since a reason we cannot read
+      is not a reason to trust the answer.
+      Streamed hits go out as one frame. Pacing them to imitate generation
+      would spend the latency just saved on hiding that the cache exists.
+      `cachedReplies` on the health probe distinguishes a cold cache from a
+      broken one, which a hit rate cannot.
+      Caught a real casualty in the suite rather than in the code: the
+      cancellation check reused the same question the completed-stream check
+      had just warmed, so the aborted request was answered from cache with
+      nothing left to interrupt. `client_closed` stopped being logged and the
+      check failed - which was lucky, because the failure mode available here
+      was for it to keep passing while covering nothing. It now has its own
+      question plus an assertion that the request was not a hit, so pointing
+      it at a warmed question fails loudly instead of retiring the check.
+      Verified by putting both guards back the wrong way: caching regardless
+      of `finish_reason` fails five checks, and dropping history from the key
+      fails three unit tests and five smoke checks.
 - [x] Health endpoint (`GET /api/health`) for the deployment probe, reporting
       absent settings and present-but-malformed ones separately.
 - [x] Explicit upstream timeout + retry cap, so a hung Azure call cannot

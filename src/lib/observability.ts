@@ -87,6 +87,16 @@ export type RequestLog = {
    * not require the structured log to start carrying answers.
    */
   ungroundedLinks?: number;
+  /**
+   * Served from the reply cache, so no model call was made.
+   *
+   * Logged only when true. A cache hit spends nothing, so the token fields
+   * are absent on these lines - which means without this field a hit is
+   * indistinguishable from a request whose usage Azure declined to report,
+   * and the hit rate (the only number that says whether the cache is worth
+   * having) could not be computed at all.
+   */
+  cacheHit?: boolean;
   /** Why the upstream call failed - see `upstreamFields`. */
   upstreamStatus?: number;
   upstreamCode?: string;
