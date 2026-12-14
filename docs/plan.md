@@ -96,10 +96,26 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
      and 100%, as the alarm that the in-code layers have a bug.
   7. **Deployment capacity kept low** (TPM), so a burst cannot outrun the
      in-code counter before it notices.
-- **Graceful rate-limit UX (signature touch):**
-  - Instead of a generic error/limit message, respond with something charming and on-brand, e.g.:
-    > "Seems like you're really interested in me! How about scheduling a call or dropping me an email to learn more?"
-  - Applies to both error states and heavy repeated-question usage from one visitor.
+- **Graceful handoff to email (signature touch, a launch requirement):**
+  - The bot never shows a raw error. Every state where it can't or shouldn't
+    answer ends in a warm, on-brand message plus a one-click "Email Keril"
+    action (`mailto:kerilpatel@outlook.com`, with a subject line pre-filled),
+    which the widget renders as a button, not just a link in prose.
+  - The states it covers, each with its own wording:
+    - **Question cap reached**: "Looks like you have a lot of questions about
+      Keril - how about connecting with him directly over email?"
+    - **Rate limited (429)**: the same idea, worded for "slow down".
+    - **Something broke** (upstream error, timeout, misconfiguration, content
+      filter, Search or Safety down): "Looks like I'm having some trouble
+      answering that, but I can help you connect with Keril - he'll be happy
+      to hear from you."
+    - **Monthly budget spent**: the handoff without blaming the visitor.
+  - The API returns these as a structured, non-error reply (a `handoff` field
+    naming the reason), so the widget can render the button and GA can count
+    each reason, while the logs keep the real outcome for diagnosis.
+  - Degradation is per dependency, not all or nothing: if Search fails, fall
+    back to lexical retrieval; if the semantic cache fails, skip it; only a
+    failure that leaves no answer reaches the handoff.
 
 ---
 
@@ -190,6 +206,12 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [ ] Hard ₹100/month ceiling (section 4): free tiers, gpt-5.4-nano, a
       persisted global monthly token budget, a ₹100 resource-group budget
       with alerts at 50/80/100%, and one eval run kept to ₹20-30.
+- [ ] Per-conversation question cap (default 8), ending in the email handoff.
+- [ ] Graceful handoff on every failure path (section 4): a structured
+      `handoff` reply with an "Email Keril" action replaces every
+      visitor-facing error, including 429, upstream failure, the cap and an
+      exhausted budget. Covered by unit and smoke tests, plus guardrail eval
+      rows.
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`
       prefix to get a fresh allowance.
