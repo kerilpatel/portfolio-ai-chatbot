@@ -1,0 +1,80 @@
+name: Deploy
+
+# Deploys only what CI has already passed: this runs when the CI workflow
+# finishes on main, and builds the exact commit CI tested rather than
+# whatever main points at by the time this starts.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Never two deploys racing each other onto the same single instance.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC: no long-lived Azure secret exists anywhere
+
+env:
+  WEBAPP_NAME: portfolio-chatbot-api
+
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      # The standalone server serves .next/static only if it is copied in;
+      # Next leaves that to the deployer. There is no public/ folder.
+      - name: Assemble package
+        run: |
+          cp -r .next/static .next/standalone/.next/
+          cd .next/standalone && zip -qr "$GITHUB_WORKSPACE/app.zip" .
+
+      # Federated credential on an app registration whose only role is
+      # Website Contributor on this one Web App.
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.WEBAPP_NAME }}
+          package: app.zip
+
+      # F1 has no always-on, so the first request after a deploy is a cold
+      # start; give it a minute before calling the deploy failed.
+      - name: Health check
+        run: |
+          url="https://${WEBAPP_NAME}.azurewebsites.net/api/health"
+          for i in $(seq 1 12); do
+            if body=$(curl -sf --max-time 20 "$url"); then
+              echo "$body"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$url did not answer after deploy"
+          exit 1
