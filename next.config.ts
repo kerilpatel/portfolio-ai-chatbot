@@ -18,6 +18,11 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  // App Service runs `node server.js` from this folder. It carries only the
+  // traced files, so a deploy is a few MB instead of all of node_modules,
+  // which matters on F1's 1 GB storage quota. There is no `public/` and the
+  // static assets are copied in by the deploy workflow.
+  output: "standalone",
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
