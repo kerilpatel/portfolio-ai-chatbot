@@ -46,9 +46,24 @@ jobs:
 
       # The standalone server serves .next/static only if it is copied in;
       # Next leaves that to the deployer. There is no public/ folder.
+      #
+      # The copied package.json still says `next start`, which cannot run
+      # here (no node_modules/.bin), and App Service runs `npm start` when no
+      # startup command is set. A start that crashes is worse than a broken
+      # deploy on F1: the container restart-loops, burns the CPU quota, and
+      # the site is suspended - deploys included - until the quota resets.
+      # So the package carries its own working start. HOSTNAME is pinned
+      # because App Service exports the container's name under it, and
+      # server.js binds to whatever HOSTNAME says.
       - name: Assemble package
         run: |
           cp -r .next/static .next/standalone/.next/
+          node -e '
+            const f = ".next/standalone/package.json";
+            const p = JSON.parse(require("fs").readFileSync(f, "utf8"));
+            p.scripts = { start: "HOSTNAME=0.0.0.0 node server.js" };
+            require("fs").writeFileSync(f, JSON.stringify(p, null, 2));
+          '
           cd .next/standalone && zip -qr "$GITHUB_WORKSPACE/app.zip" .
 
       # Federated credential on an app registration whose only role is
