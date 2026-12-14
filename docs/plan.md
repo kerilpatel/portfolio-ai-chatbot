@@ -218,9 +218,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`
       prefix to get a fresh allowance.
-- [ ] Set `TRUSTED_PROXY_HOPS` to match the chosen hosting: 1 for App Service
+- [x] Set `TRUSTED_PROXY_HOPS` to match the chosen hosting: 1 for App Service
       or a Static Web App taking traffic directly, 2 behind Front Door. Too
-      high and a caller can spoof their identity again.
+      high and a caller can spoof their identity again. Set to 1 on the App
+      Service, which takes traffic directly.
 - [ ] Set the semantic cache similarity threshold. TTL is settled - an hour,
       `CACHE_TTL_SECONDS`, with the reasoning recorded under the cache item
       below: the key does the invalidation, so TTL only covers what the key
