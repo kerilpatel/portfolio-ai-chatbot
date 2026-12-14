@@ -156,7 +156,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 
 ## 8. Deployment
 
-- **This service:** Next.js app deployed to Azure (Static Web App or App Service) via its own CI workflow, holding the Azure OpenAI credentials as deployment secrets.
+- **This service:** Next.js standalone build on Azure App Service, Linux, Node 24 LTS, **F1 Free**, one instance (`portfolio-chatbot-api`, resource group `rg-portfolio-chatbot`, South India, every resource tagged `project=portfolio-chatbot`). Started with `HOSTNAME=0.0.0.0 node server.js`, HTTPS only, health check on `/api/health`. F1 rather than B1 because of the ₹100 ceiling (section 4); what that costs is no always-on (cold starts), 60 CPU-minutes and 165 MB outbound a day (over either and App Service answers 403 until midnight UTC, which the widget must treat as a handoff), and no SLA.
+  - Credentials live only in App Service app settings, set by piping from `az` so no key is printed or written to disk.
+  - `.github/workflows/deploy.yml` deploys after CI passes on `main`, over OIDC: an app registration with a federated credential for `refs/heads/main` and Website Contributor on the Web App only.
+  - Alongside it: Foundry (`aif-portfolio-chatbot`, deployments `chat` = gpt-5.4-nano and `embed` = text-embedding-3-small, Global Standard, 20K TPM each), AI Search Free, Content Safety F0, Log Analytics capped at 0.1 GB/day with Application Insights, and a ₹100 monthly budget alerting at 50/80/100%.
 - **CORS:** the endpoint must allow the portfolio site's origin (`ALLOWED_ORIGIN`), since the two are deployed separately.
 - **`portfolio-website`:** calls the deployed endpoint directly from its own chat UI component; no build-time coupling to this repo.
 
