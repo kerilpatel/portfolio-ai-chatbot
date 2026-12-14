@@ -71,6 +71,31 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
     worth checking against whichever model is deployed.
 - **Cost monitoring & budgets:**
   - Set up Azure OpenAI spend alerts to catch abuse (e.g., endpoint hammering) early.
+- **Hard cost ceiling: ₹100 / month, all-in (owner requirement, 2026-12-14).**
+  This is a constraint on every other decision, not a target. The whole
+  project - hosting, model, search, safety, logs - must stay under ₹100 a
+  month, and one Promptfoo eval run must cost ₹20-30 at most. An Azure budget
+  only _alerts_; it never stops spending. So the ceiling is enforced in layers,
+  and the in-code layers are what actually hold it:
+  1. **Free tiers wherever one exists**: App Service F1 (not B1, which alone is
+     ~₹1,290/month), AI Search Free, Content Safety F0, and Log Analytics with
+     a daily ingestion cap that keeps it inside the free 5 GB.
+  2. **A nano-class chat model** (gpt-5.4-nano, ~₹0.08 a turn at South India
+     Global Standard prices) with low reasoning effort and a hard
+     `max_completion_tokens`, so ₹100 buys over a thousand turns.
+  3. **A per-conversation question cap** (default 8, within the owner's 5-10),
+     after which the bot stops calling the model and hands off to email.
+  4. **The per-IP rate limit** as the backstop for a client that lies about
+     its conversation.
+  5. **A global monthly token budget in code**, persisted outside process
+     memory (App Service `/home` survives restarts, which F1 does often), with
+     a ceiling set below ₹100 to leave room for eval runs. Once it is spent,
+     every request gets the email handoff and no model call is made until the
+     month rolls over.
+  6. **The Azure budget** on the resource group at ₹100, with alerts at 50%, 80%
+     and 100%, as the alarm that the in-code layers have a bug.
+  7. **Deployment capacity kept low** (TPM), so a burst cannot outrun the
+     in-code counter before it notices.
 - **Graceful rate-limit UX (signature touch):**
   - Instead of a generic error/limit message, respond with something charming and on-brand, e.g.:
     > "Seems like you're really interested in me! How about scheduling a call or dropping me an email to learn more?"
@@ -162,6 +187,9 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [ ] Decide whether to sample conversation content for online eval - the log
       is metadata-only today, and content sampling is a privacy tradeoff.
 - [ ] Move rate limiting to shared storage if this ever runs on >1 instance.
+- [ ] Hard ₹100/month ceiling (section 4): free tiers, gpt-5.4-nano, a
+      persisted global monthly token budget, a ₹100 resource-group budget
+      with alerts at 50/80/100%, and one eval run kept to ₹20-30.
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`
       prefix to get a fresh allowance.
