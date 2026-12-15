@@ -5,6 +5,7 @@ import {
   missingConfig,
   supportsStreamOptions,
 } from "./config.ts";
+import { spendSnapshot } from "./spend.ts";
 import { SYSTEM_PROMPT_VERSION } from "./system-prompt.ts";
 
 /**
@@ -55,6 +56,17 @@ export type Health = {
    * logs cannot distinguish a cold cache from a broken one.
    */
   cachedReplies: number;
+  /**
+   * This month's model spend against the ceiling (plan section 4), in rupees.
+   *
+   * Totals only - nothing about any visitor or question. Here because the
+   * ceiling is the one control that stops spending, and whether it is close,
+   * or counting at all, should be answerable with one request rather than by
+   * adding up log lines. A `spentInr` stuck at zero on an instance that has
+   * answered questions means the counter is not wired, which is precisely
+   * the failure nobody would otherwise notice until the invoice.
+   */
+  budget: { month: string; spentInr: number; capInr: number };
   uptimeSeconds: number;
 };
 
@@ -70,6 +82,7 @@ export function health(uptimeSeconds: number): Health {
     invalid,
     apiSurface: version ? apiSurfaceKind(version) : null,
     cachedReplies: cacheSize(),
+    budget: spendSnapshot(),
     streamUsage: supportsStreamOptions(),
     uptimeSeconds: Math.floor(uptimeSeconds),
   };

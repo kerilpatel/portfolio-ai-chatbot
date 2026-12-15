@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
 import { health } from "./health.ts";
+import { __resetSpend, recordSpend } from "./spend.ts";
 import { SYSTEM_PROMPT_VERSION } from "./system-prompt.ts";
 
 const REQUIRED = [
@@ -105,5 +106,20 @@ describe("health", () => {
 
     process.env.AZURE_OPENAI_API_VERSION = "2024-10-21";
     assert.equal(health(0).streamUsage, false);
+  });
+
+  it("reports the month's spend against the cap, as totals only", () => {
+    __resetSpend();
+    recordSpend(undefined);
+    const { budget } = health(0);
+    assert.equal(budget.spentInr, 0.1);
+    assert.equal(budget.capInr, 70);
+    assert.match(budget.month, /^\d{4}-\d{2}$/);
+    assert.deepEqual(Object.keys(budget).sort(), [
+      "capInr",
+      "month",
+      "spentInr",
+    ]);
+    __resetSpend();
   });
 });
