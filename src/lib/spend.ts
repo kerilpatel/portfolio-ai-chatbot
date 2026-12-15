@@ -181,6 +181,26 @@ export function recordSpend(
   return cost;
 }
 
+/**
+ * Charges a model call that threw, by what the failure implies was billed.
+ *
+ * An error carrying an HTTP status is Azure answering with a refusal - a 400
+ * for a bad parameter, a 429, a 5xx - and a refused request generated
+ * nothing. One without a status is a timeout or a dropped connection, where
+ * Azure may well have done the work, so it is charged as an unreported call.
+ */
+export function recordFailedCall(
+  error: unknown,
+  now: Date = new Date(),
+): number {
+  const status =
+    typeof error === "object" && error !== null
+      ? (error as { status?: unknown }).status
+      : undefined;
+  if (typeof status === "number") return 0;
+  return recordSpend(undefined, now);
+}
+
 /** For the health probe: totals only, nothing about any request. */
 export function spendSnapshot(now: Date = new Date()) {
   const current = load(now);

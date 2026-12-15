@@ -11,6 +11,7 @@ import {
   costInr,
   monthKey,
   pricesFromEnv,
+  recordFailedCall,
   recordSpend,
   spendCapInr,
   spendSnapshot,
@@ -170,5 +171,23 @@ describe("persistence", () => {
     recordSpend(undefined, DEC);
     __resetSpend();
     assert.equal(spendSnapshot(DEC).spentInr, 0);
+  });
+});
+
+describe("recordFailedCall", () => {
+  it("charges nothing when Azure refused the request", () => {
+    for (const status of [400, 429, 500]) {
+      assert.equal(recordFailedCall({ status, code: "x" }, DEC), 0);
+    }
+    assert.equal(spendSnapshot(DEC).spentInr, 0);
+  });
+
+  it("charges a timeout or dropped connection as an unreported call", () => {
+    assert.equal(
+      recordFailedCall(new Error("timeout"), DEC),
+      UNREPORTED_CALL_INR,
+    );
+    assert.equal(recordFailedCall("weird", DEC), UNREPORTED_CALL_INR);
+    assert.equal(spendSnapshot(DEC).spentInr, 0.2);
   });
 });

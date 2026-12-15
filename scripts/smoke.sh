@@ -732,6 +732,72 @@ check "every request ends on the visitor's turn" 0 \
 check "health still reports configured" 1 \
   "$(echo "$STREAM_HEALTH" | grep -c '"configured":true')"
 
+# --- Phase 3: the monthly budget -------------------------------------------
+#
+# The ceiling is the one layer that stops spending, so it is proved end to
+# end rather than trusted from unit tests: a server whose cap is a fraction of
+# a paisa answers one question, refuses the next new one with the budget
+# handoff, and still serves a repeat from the cache - which costs nothing, so
+# the ceiling has no reason to refuse it.
+#
+# Its own server because the cap is read from the environment, and a cap this
+# small would starve every check above.
+stop_group "$STREAM_PID"
+await_port_free "$STREAM_PORT" || exit 1
+BUDGET_LOG="$(mktemp)"
+trap 'cleanup; cleanup_stream; rm -f "$BUDGET_LOG"' EXIT
+
+set -m
+AZURE_OPENAI_ENDPOINT="http://127.0.0.1:${STUB_PORT}" \
+AZURE_OPENAI_API_KEY=stub \
+AZURE_OPENAI_DEPLOYMENT=stub \
+AZURE_OPENAI_API_VERSION=v1 \
+ALLOWED_ORIGIN="$ORIGIN" \
+MONTHLY_SPEND_CAP_INR=0.000001 \
+  npx next dev -p "$STREAM_PORT" > "$BUDGET_LOG" 2>&1 &
+STREAM_PID=$!
+set +m
+
+for _ in $(seq 1 60); do
+  curl -s -o /dev/null "${STREAM_BASE}/api/health" && break
+  if ! kill -0 "$STREAM_PID" 2>/dev/null; then
+    echo "  budget server exited early:"; tail -20 "$BUDGET_LOG"; exit 1
+  fi
+  sleep 1
+done
+
+prompts_seen() {
+  curl -s --max-time 2 "http://127.0.0.1:${STUB_PORT}/__prompts" | grep -c .
+}
+SEEN_BEFORE="$(prompts_seen)"
+
+ask() { # ask <question> -> body
+  curl -s --max-time 15 -X POST "${STREAM_BASE}/api/chat" \
+    -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
+    -d "{\"message\":\"$1\"}"
+}
+
+FIRST="$(ask 'What do you do at Nexa Mobility?')"
+# A reply and no handoff - and a reply at all, so the cache comparison below
+# cannot pass by comparing two empty bodies.
+check "the first question is answered before the cap" "1 0" \
+  "$(printf '%s' "$FIRST" | grep -c '"reply":') $(printf '%s' "$FIRST" | grep -c '"handoff"')"
+
+OVER="$(ask 'Which languages do you write most?')"
+check "past the cap, a new question gets the budget handoff" 1 \
+  "$(printf '%s' "$OVER" | grep -c '"handoff":{"reason":"budget"')"
+
+REPEAT="$(ask 'What do you do at Nexa Mobility?')"
+check "past the cap, a cached reply is still served" "$FIRST" "$REPEAT"
+
+sleep 1
+check "the refusal is logged as budget_exhausted" 1 \
+  "$(grep -c '"outcome":"budget_exhausted"' "$BUDGET_LOG")"
+# One model call in this phase: the first question. The refusal and the
+# cache hit both stop before Azure.
+check "only the first question reached the model" 1 \
+  "$(( $(prompts_seen) - SEEN_BEFORE ))"
+
 echo
 if [[ "$FAILURES" -eq 0 ]]; then
   echo "all ${CHECKS} checks passed"

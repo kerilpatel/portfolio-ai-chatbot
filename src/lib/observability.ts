@@ -31,6 +31,11 @@ export type Outcome =
    *  Distinct from `filtered`, which is Azure's judgement, and from
    *  `upstream_error`: the call succeeded and the answer was unusable. */
   | "ungrounded"
+  /** The month's model budget is spent (see `spend.ts`), so no model call
+   *  was made and the visitor got the email handoff. Not a failure - the
+   *  ceiling doing its job - but the one outcome worth a look the day it
+   *  first appears, because it means the month's allowance ran out early. */
+  | "budget_exhausted"
   | "upstream_error";
 
 export type RequestLog = {

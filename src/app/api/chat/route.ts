@@ -30,6 +30,7 @@ import {
   identifyClient,
   rateLimitHeaders,
 } from "@/lib/rate-limit";
+import { budgetExhausted, recordFailedCall, recordSpend } from "@/lib/spend";
 import { SSE_DONE, newStats, streamSSE } from "@/lib/stream";
 import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
 
@@ -305,6 +306,30 @@ export async function POST(req: NextRequest) {
     return reply({ reply: cached }, 200);
   }
 
+  // Past the cache on purpose: a cached reply costs nothing, so the most
+  // common questions are still answered after the month's budget is gone.
+  // Only a model call is refused. Answered as JSON even when a stream was
+  // asked for, like every other refusal here - the client already has to read
+  // the content type to handle a 429 or a 400.
+  if (budgetExhausted()) {
+    logRequest(client, {
+      outcome: "budget_exhausted",
+      status: 200,
+      latencyMs: Date.now() - startedAt,
+      clientKeySource,
+      promptVersion: SYSTEM_PROMPT_VERSION,
+      messageChars: message.length,
+      historyMessages: history.messages.length,
+      ...retrievalFields(retrieved, usedHistory),
+    });
+    return reply(handoffReply("budget"), 200);
+  }
+
+  // Set once a call's cost is on the books, so the catch below does not
+  // charge a second time for a failure raised after the call was paid for -
+  // the empty-completion check throws from inside this try.
+  let charged = false;
+
   try {
     // Which client depends on which surface the configured version names -
     // see `apiSurface`. The v1 surface needs the plain `OpenAI` client,
@@ -368,7 +393,20 @@ export async function POST(req: NextRequest) {
       const logStream = (
         outcome:
           "ok" | "filtered" | "ungrounded" | "upstream_error" | "client_closed",
-      ) =>
+      ) => {
+        // Every stream ends here exactly once, so this is where it is paid
+        // for. A visitor who disconnected or a stream cut off mid-way never
+        // receives the usage chunk, and is charged as an unreported call.
+        recordSpend(
+          stats.promptTokens !== undefined ||
+            stats.completionTokens !== undefined
+            ? {
+                promptTokens: stats.promptTokens,
+                completionTokens: stats.completionTokens,
+                cachedTokens: stats.cachedTokens,
+              }
+            : undefined,
+        );
         logRequest(client, {
           outcome,
           status: 200,
@@ -385,6 +423,7 @@ export async function POST(req: NextRequest) {
           ungroundedLinks: stats.ungrounded?.length,
           ...(stats.failed ? upstreamFields(stats.error) : {}),
         });
+      };
 
       const body = new ReadableStream({
         async pull(controller) {
@@ -468,6 +507,16 @@ export async function POST(req: NextRequest) {
     }
 
     const completion = await azure.chat.completions.create(request);
+    recordSpend(
+      completion.usage
+        ? {
+            promptTokens: completion.usage.prompt_tokens,
+            completionTokens: completion.usage.completion_tokens,
+            cachedTokens: completion.usage.prompt_tokens_details?.cached_tokens,
+          }
+        : undefined,
+    );
+    charged = true;
 
     const choice = completion.choices[0];
     const finishReason = choice?.finish_reason;
@@ -545,6 +594,7 @@ export async function POST(req: NextRequest) {
     return reply({ reply: answer }, 200);
   } catch (error) {
     console.error("[api/chat] upstream failure", error);
+    if (!charged) recordFailedCall(error);
     logRequest(client, {
       outcome: "upstream_error",
       status: 502,
