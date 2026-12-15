@@ -16,6 +16,16 @@ import { SYSTEM_PROMPT_VERSION } from "./system-prompt.ts";
  */
 export type Health = {
   status: "ok";
+  /**
+   * The commit this process was built from, or null outside a deploy.
+   *
+   * The deploy workflow stamps it into the start command and then waits for
+   * the live instance to report it. Without that, the post-deploy check
+   * passed against the *previous* process, which keeps serving until the new
+   * one takes over - so a release that never started would still be reported
+   * healthy. A commit id is no secret: it is public on the repository.
+   */
+  build: string | null;
   /** Which prompt revision this instance is serving - see system-prompt.ts. */
   promptVersion: string;
   /** All Azure settings present. False means chat will fall back, even though
@@ -76,6 +86,7 @@ export function health(uptimeSeconds: number): Health {
   const version = process.env.AZURE_OPENAI_API_VERSION;
   return {
     status: "ok",
+    build: process.env.BUILD_SHA?.trim() || null,
     promptVersion: SYSTEM_PROMPT_VERSION,
     configured: missing.length === 0 && invalid.length === 0,
     missing,

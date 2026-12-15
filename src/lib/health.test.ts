@@ -122,4 +122,12 @@ describe("health", () => {
     ]);
     __resetSpend();
   });
+
+  it("reports the build it was started from, and null outside a deploy", () => {
+    delete process.env.BUILD_SHA;
+    assert.equal(health(0).build, null);
+    process.env.BUILD_SHA = "aecc358";
+    assert.equal(health(0).build, "aecc358");
+    delete process.env.BUILD_SHA;
+  });
 });

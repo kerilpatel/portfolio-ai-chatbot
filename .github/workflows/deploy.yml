@@ -54,14 +54,20 @@ jobs:
       # the site is suspended - deploys included - until the quota resets.
       # So the package carries its own working start. HOSTNAME is pinned
       # because App Service exports the container's name under it, and
-      # server.js binds to whatever HOSTNAME says.
+      # server.js binds to whatever HOSTNAME says. BUILD_SHA is what
+      # /api/health reports as `build`, so the check below can tell this
+      # release from the one it replaces.
       - name: Assemble package
+        env:
+          BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           cp -r .next/static .next/standalone/.next/
           node -e '
             const f = ".next/standalone/package.json";
             const p = JSON.parse(require("fs").readFileSync(f, "utf8"));
-            p.scripts = { start: "HOSTNAME=0.0.0.0 node server.js" };
+            p.scripts = {
+              start: `BUILD_SHA=${process.env.BUILD_SHA} HOSTNAME=0.0.0.0 node server.js`,
+            };
             require("fs").writeFileSync(f, JSON.stringify(p, null, 2));
           '
           cd .next/standalone && zip -qr "$GITHUB_WORKSPACE/app.zip" .
@@ -79,17 +85,23 @@ jobs:
           app-name: ${{ env.WEBAPP_NAME }}
           package: app.zip
 
-      # F1 has no always-on, so the first request after a deploy is a cold
-      # start; give it a minute before calling the deploy failed.
+      # Waits for *this* build to answer, not just anything. The previous
+      # process keeps serving until the new one takes over, and checking for
+      # any 200 once passed against it - a release that never started would
+      # have been reported healthy. F1 has no always-on and the swap is a cold
+      # start, so allow about three minutes.
       - name: Health check
+        env:
+          BUILD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           url="https://${WEBAPP_NAME}.azurewebsites.net/api/health"
-          for i in $(seq 1 12); do
-            if body=$(curl -sf --max-time 20 "$url"); then
+          for i in $(seq 1 36); do
+            body=$(curl -sf --max-time 20 "$url" || true)
+            if printf '%s' "$body" | grep -q "\"build\":\"${BUILD_SHA}\""; then
               echo "$body"
               exit 0
             fi
             sleep 5
           done
-          echo "::error::$url did not answer after deploy"
+          echo "::error::$url never reported build ${BUILD_SHA}; last answer: ${body:-none}"
           exit 1
