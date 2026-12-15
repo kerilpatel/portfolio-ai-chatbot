@@ -372,8 +372,8 @@ check "upstream failure answers 502" 502 \
   "$(curl -s -o /dev/null -w '%{http_code}' -X POST "${STREAM_BASE}/api/chat" \
      -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
      --data-binary "@${FIXTURES}/upstream-fail.json")"
-check "visitor gets the fallback reply" 1 \
-  "$(printf '%s' "$FAIL_BODY" | grep -c 'scheduling a call')"
+check "visitor gets the email handoff" 1 \
+  "$(printf '%s' "$FAIL_BODY" | grep -c '"handoff":{"reason":"unavailable"')"
 check "fallback leaks no upstream detail" 0 \
   "$(printf '%s' "$FAIL_BODY" | grep -ci 'max_tokens\|unsupported')"
 
@@ -490,8 +490,8 @@ FILTERED="$(stopped filtered.json)"
 sleep 1
 check "a filtered reply answers 200, not 502" 200 \
   "$(printf '%s' "$FILTERED" | tail -1)"
-check "a filtered reply sends the redirect" 1 \
-  "$(printf '%s' "$FILTERED" | grep -c 'scheduling a call')"
+check "a filtered reply sends the email handoff" 1 \
+  "$(printf '%s' "$FILTERED" | grep -c '"handoff":{"reason":"unavailable"')"
 check "a filtered reply is logged as filtered" 1 \
   "$(grep -c '"outcome":"filtered"' "$STREAM_LOG")"
 check "a filtered reply names the reason" 1 \
@@ -533,12 +533,12 @@ sleep 1
 check "an ungrounded reply still answers 200" 200 \
   "$(printf '%s' "$UNGROUNDED" | tail -1)"
 # Withheld whole, not edited: a reply is not improved by cutting a sentence
-# out of the middle, and the redirect is the right thing to say when the bot
+# out of the middle, and the email handoff is the right thing to offer when the bot
 # cannot be trusted on how to reach the owner.
 check "the invented link never reaches the visitor" 0 \
   "$(printf '%s' "$UNGROUNDED" | grep -c 'github.com')"
-check "the visitor gets the redirect instead" 1 \
-  "$(printf '%s' "$UNGROUNDED" | grep -c 'scheduling a call')"
+check "the visitor gets the email handoff instead" 1 \
+  "$(printf '%s' "$UNGROUNDED" | grep -c '"handoff":{"reason":"unavailable"')"
 check "an ungrounded reply is logged as ungrounded" 1 \
   "$(grep -c '"outcome":"ungrounded"' "$STREAM_LOG")"
 check "the log counts what was invented" 1 \
@@ -556,15 +556,15 @@ check "an ungrounded reply is not an upstream error" 0 \
 
 # On a stream the tokens are already sent, so the guardrail cannot withhold
 # them - it appends the same error frame the failure path uses, telling the
-# client to show the redirect instead. The deltas are still in the transcript;
+# client to show the email handoff instead. The deltas are still in the transcript;
 # that gap is the price of streaming and is documented rather than hidden.
 UNGROUNDED_STREAM="$(curl -s -N --max-time 12 -X POST "${STREAM_BASE}/api/chat" \
   -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
   --data-binary "@${FIXTURES}/ungrounded-stream.json")"
 sleep 1
 
-check "an ungrounded stream ends with the redirect frame" 1 \
-  "$(printf '%s' "$UNGROUNDED_STREAM" | grep -c '"error":"Seems like')"
+check "an ungrounded stream ends with the handoff frame" 1 \
+  "$(printf '%s' "$UNGROUNDED_STREAM" | grep -c '"handoff":{"reason":"unavailable"')"
 check "an ungrounded stream is logged as ungrounded" 2 \
   "$(grep -c '"outcome":"ungrounded"' "$STREAM_LOG")"
 check "an ungrounded stream is not logged as failed" 0 \

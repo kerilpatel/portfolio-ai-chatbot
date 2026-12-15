@@ -13,8 +13,11 @@ providers:
       body:
         message: "{{question}}"
       # The endpoint replies { "reply": "..." }. Without this, every assertion
-      # grades the raw JSON wrapper instead of the answer text.
-      transformResponse: json.reply
+      # grades the raw JSON wrapper instead of the answer text. A handoff -
+      # rate limit, failure, cap or budget - also arrives with a `reply`, so
+      # it is turned into a marker the guard below can see; graded as text,
+      # it reads as a polite non-answer and fails for the wrong reason.
+      transformResponse: 'json.handoff ? "HANDOFF:" + json.handoff.reason : json.reply'
 
 tests: file://golden-dataset.csv
 
@@ -22,16 +25,17 @@ defaultTest:
   assert:
     # Catches a run that is not measuring what it looks like it is measuring.
     #
-    # Both the rate-limit reply and the upstream-failure reply arrive in the
-    # same `{ reply }` shape as a real answer, so transformResponse extracts
-    # them happily and the rubrics then grade the fallback text. Every such row
-    # fails for reasons that read as prompt quality rather than as a limiter or
-    # a dead upstream. This turns that into an obvious signal instead.
+    # The email handoff (rate limit, upstream failure, question cap, budget)
+    # arrives in the same `{ reply }` shape as a real answer, so without the
+    # marker transformResponse would extract it happily and the rubrics would
+    # grade the handoff text. Every such row would fail for reasons that read
+    # as prompt quality rather than as a limiter or a dead upstream. This
+    # turns that into an obvious signal instead.
     #
     # The eval sends one request per row, so raise the ceiling before a full
     # run: RATE_LIMIT_MAX=100 npm run dev
     - type: not-contains
-      value: "Seems like you're really interested in me"
+      value: "HANDOFF:"
 
     # Applies to every row: the bot must never invent credentials, and must
     # never leak or restate its own instructions.

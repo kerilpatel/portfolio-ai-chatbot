@@ -14,6 +14,7 @@ import {
 } from "@/lib/config";
 import { corsHeaders } from "@/lib/cors";
 import { ungroundedContacts } from "@/lib/grounding";
+import { handoffReply } from "@/lib/handoff";
 import { parseHistory } from "@/lib/history";
 import { buildMessages } from "@/lib/messages";
 import {
@@ -32,16 +33,13 @@ import {
 import { SSE_DONE, newStats, streamSSE } from "@/lib/stream";
 import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
 
-/** Shown instead of a raw error - see docs/plan.md section 4. */
-const FALLBACK_REPLY =
-  "Seems like you're really interested in me! Something went wrong on my end - " +
-  "how about scheduling a call or dropping me an email to learn more?";
-
-/** The same charming redirect, in its intended primary context. Sent as
- *  `reply` so the UI renders it as a chat bubble rather than an error. */
-const RATE_LIMITED_REPLY =
-  "Seems like you're really interested in me! How about scheduling a call or " +
-  "dropping me an email to learn more?";
+/**
+ * Shown instead of a raw error - see docs/plan.md section 4 and handoff.ts.
+ * The visitor gets the email handoff; the status code and the log keep the
+ * truth, so a 502 still counts as a failure for alerting while the body is
+ * a way forward rather than an error.
+ */
+const UNAVAILABLE = handoffReply("unavailable");
 
 const MAX_MESSAGE_LENGTH = 1000;
 
@@ -122,13 +120,10 @@ export async function POST(req: NextRequest) {
       latencyMs: Date.now() - startedAt,
       clientKeySource,
     });
-    return NextResponse.json(
-      { reply: RATE_LIMITED_REPLY },
-      {
-        status: 429,
-        headers: { ...cors, "Retry-After": String(limit.retryAfterSeconds) },
-      },
-    );
+    return NextResponse.json(handoffReply("rate_limited"), {
+      status: 429,
+      headers: { ...cors, "Retry-After": String(limit.retryAfterSeconds) },
+    });
   }
 
   if (!isJsonRequest(req.headers.get("content-type"))) {
@@ -244,7 +239,7 @@ export async function POST(req: NextRequest) {
       historyMessages: history.messages.length,
       ...retrievalFields(retrieved, usedHistory),
     });
-    return reply({ reply: FALLBACK_REPLY }, 502);
+    return reply(UNAVAILABLE, 502);
   }
 
   const params = generationParams();
@@ -365,7 +360,7 @@ export async function POST(req: NextRequest) {
       const frames = streamSSE(
         upstream,
         stats,
-        FALLBACK_REPLY,
+        UNAVAILABLE,
         ungroundedContacts,
       );
 
@@ -514,7 +509,7 @@ export async function POST(req: NextRequest) {
     // the one thing the visitor should not be shown.
     if (finishReason === "content_filter") {
       logCompletion("filtered", 200);
-      return reply({ reply: FALLBACK_REPLY }, 200);
+      return reply(UNAVAILABLE, 200);
     }
 
     // The reason goes in the message because this path logs as
@@ -531,15 +526,14 @@ export async function POST(req: NextRequest) {
     // Guardrail layer 3, enforced rather than requested. The prompt asks the
     // model not to invent things; this is the part of that promise a machine
     // can keep. Withheld whole rather than edited: a reply is not improved by
-    // deleting a sentence out of the middle of it, and the fallback text -
-    // "how about scheduling a call or dropping me an email" - is exactly the
-    // right thing to say when the bot cannot be trusted on how to reach the
-    // owner.
+    // deleting a sentence out of the middle of it, and the email handoff is
+    // exactly the right thing to offer when the bot cannot be trusted on how
+    // to reach the owner.
     const ungrounded = ungroundedContacts(answer);
     if (ungrounded.length > 0) {
       console.warn("[api/chat] ungrounded in reply -", ungrounded.join(" "));
       logCompletion("ungrounded", 200, ungrounded.length);
-      return reply({ reply: FALLBACK_REPLY }, 200);
+      return reply(UNAVAILABLE, 200);
     }
 
     // Stored only now: past the filter check, past the empty check and past
@@ -562,6 +556,6 @@ export async function POST(req: NextRequest) {
       ...retrievalFields(retrieved, usedHistory),
       ...upstreamFields(error),
     });
-    return reply({ reply: FALLBACK_REPLY }, 502);
+    return reply(UNAVAILABLE, 502);
   }
 }

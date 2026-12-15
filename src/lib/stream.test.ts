@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { handoffReply } from "./handoff.ts";
 import { SSE_DONE, type StreamChunk, newStats, streamSSE } from "./stream.ts";
 
-const FALLBACK = "drop me an email";
+const FALLBACK = handoffReply("unavailable");
+/** What a failure frame carries: the handoff, with its text under `error`. */
+const FAILURE = { error: FALLBACK.reply, handoff: FALLBACK.handoff };
 
 const text = (...parts: string[]): StreamChunk[] =>
   parts.map((content) => ({ choices: [{ delta: { content } }] }));
@@ -88,17 +91,14 @@ describe("streamSSE", () => {
       throw new Error("connection reset");
     }
     const { frames, stats } = await collect(breaks());
-    assert.deepEqual(payloads(frames), [
-      { delta: "partial " },
-      { error: FALLBACK },
-    ]);
+    assert.deepEqual(payloads(frames), [{ delta: "partial " }, FAILURE]);
     assert.equal(frames.at(-1), `data: ${SSE_DONE}\n\n`);
     assert.equal(stats.failed, true);
   });
 
   it("treats a stream that produced no text as a failure", async () => {
     const { frames, stats } = await collect(from([]));
-    assert.deepEqual(payloads(frames), [{ error: FALLBACK }]);
+    assert.deepEqual(payloads(frames), [FAILURE]);
     assert.equal(stats.failed, true);
   });
 
@@ -226,7 +226,7 @@ describe("streamSSE grounding check", () => {
       rejects("https://github.com/x"),
     );
     assert.deepEqual(stats.ungrounded, ["https://github.com/x"]);
-    assert.deepEqual(payloads(frames).at(-1), { error: FALLBACK });
+    assert.deepEqual(payloads(frames).at(-1), FAILURE);
     assert.equal(frames.at(-1), `data: ${SSE_DONE}\n\n`);
   });
 

@@ -8,6 +8,7 @@
  * Streaming is opt-in (`stream: true`). The plain JSON path stays the default
  * so existing callers and the Promptfoo suite are unaffected.
  */
+import type { HandoffReply } from "./handoff.ts";
 
 /** The subset of an Azure streaming chunk this code relies on. */
 export type StreamChunk = {
@@ -56,19 +57,25 @@ function event(payload: unknown): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
+function failureFrame(fallback: HandoffReply): string {
+  return event({ error: fallback.reply, handoff: fallback.handoff });
+}
+
 /**
  * Yields SSE frames: `{ delta }` per token, then `[DONE]`.
  *
  * A failure partway through cannot change the status code - the 200 and its
  * headers are already on the wire. So the error is reported in-band as an
- * `{ error }` frame carrying the same contact-redirect text as the non-stream
- * fallback, and the stream is closed normally. The client shows the message
- * instead of a half-finished answer.
+ * `{ error, handoff }` frame carrying the same email handoff as the
+ * non-stream fallback (see `handoff.ts`), and the stream is closed normally.
+ * The client shows the handoff instead of a half-finished answer; `error`
+ * keeps its name so a client that predates `handoff` still replaces the
+ * bubble.
  */
 export async function* streamSSE(
   chunks: AsyncIterable<StreamChunk>,
   stats: StreamStats,
-  fallback: string,
+  fallback: HandoffReply,
   verify?: (text: string) => string[],
 ): AsyncGenerator<string> {
   try {
@@ -110,12 +117,12 @@ export async function* streamSSE(
     const ungrounded = verify?.(stats.text) ?? [];
     if (ungrounded.length > 0) {
       stats.ungrounded = ungrounded;
-      yield event({ error: fallback });
+      yield failureFrame(fallback);
     }
   } catch (error) {
     stats.failed = true;
     stats.error = error;
-    yield event({ error: fallback });
+    yield failureFrame(fallback);
   }
 
   yield `data: ${SSE_DONE}\n\n`;
