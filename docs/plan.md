@@ -206,15 +206,23 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [ ] Decide whether to sample conversation content for online eval - the log
       is metadata-only today, and content sampling is a privacy tradeoff.
 - [ ] Move rate limiting to shared storage if this ever runs on >1 instance.
-- [ ] Hard ₹100/month ceiling (section 4): free tiers, gpt-5.4-nano, a
-      persisted global monthly token budget, a ₹100 resource-group budget
-      with alerts at 50/80/100%, and one eval run kept to ₹20-30.
+- [x] Hard ₹100/month ceiling (section 4), the layers that hold it: free
+      tiers everywhere, gpt-5.4-nano with `AZURE_OPENAI_REASONING_EFFORT=none`,
+      a ₹100 resource-group budget alerting at 50/80/100%, and the in-code
+      monthly budget (`src/lib/spend.ts`). That one stops model calls at ₹70,
+      persists its total to `/home/data/spend.json` across F1 restarts, still
+      serves cached replies once spent, and shows on `/api/health` as
+      `budget`. A smoke phase proves the route refuses past the cap and that
+      only one prompt reached the model. Measured live: about ₹0.028 a turn.
+- [ ] Measure one full eval run's cost and keep it within ₹20-30 (Day 3).
 - [ ] Per-conversation question cap (default 8), ending in the email handoff.
-- [ ] Graceful handoff on every failure path (section 4): a structured
-      `handoff` reply with an "Email Keril" action replaces every
-      visitor-facing error, including 429, upstream failure, the cap and an
-      exhausted budget. Covered by unit and smoke tests, plus guardrail eval
-      rows.
+- [ ] Graceful handoff on every failure path (section 4). Server side done:
+      `src/lib/handoff.ts` defines the reply, and the 429, upstream failure,
+      misconfiguration, content filter, ungrounded reply and spent budget all
+      return it, streams included, with status codes unchanged so 5xx alerts
+      still fire. Open: the question cap above, and the widget rendering the
+      "Email Keril" button - including for the F1 403 and network failures,
+      which never reach this service at all.
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`
       prefix to get a fresh allowance.
