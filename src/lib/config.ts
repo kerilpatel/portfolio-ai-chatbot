@@ -76,10 +76,42 @@ export function isReasoningModel(): boolean {
   return (process.env.AZURE_OPENAI_REASONING_MODEL ?? "").trim() === "true";
 }
 
-export function generationParams(): Record<string, number> {
-  return isReasoningModel()
-    ? { max_completion_tokens: MAX_REPLY_TOKENS }
-    : { max_tokens: MAX_REPLY_TOKENS, temperature: 0.3 };
+/**
+ * The efforts Azure accepts across reasoning models. Not every model takes
+ * every value - gpt-5.4-nano takes `none`, the original gpt-5 family stops
+ * at `minimal` - which is why this is a setting rather than a constant:
+ * the right value depends on what is deployed.
+ */
+const REASONING_EFFORTS = new Set([
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+]);
+
+/**
+ * `AZURE_OPENAI_REASONING_EFFORT`, if set. Reasoning tokens are billed as
+ * output, the dearest kind, and a portfolio Q&A over a short context needs
+ * none of them: the lowest effort the model accepts is both the cheapest and
+ * the fastest first token. Unset sends nothing and the model uses its own
+ * default.
+ */
+export function reasoningEffort(): string | undefined {
+  const value = (process.env.AZURE_OPENAI_REASONING_EFFORT ?? "").trim();
+  return REASONING_EFFORTS.has(value) ? value : undefined;
+}
+
+export function generationParams(): Record<string, number | string> {
+  if (!isReasoningModel()) {
+    return { max_tokens: MAX_REPLY_TOKENS, temperature: 0.3 };
+  }
+  const effort = reasoningEffort();
+  return {
+    max_completion_tokens: MAX_REPLY_TOKENS,
+    ...(effort ? { reasoning_effort: effort } : {}),
+  };
 }
 
 export type AzureConfig = {
@@ -224,6 +256,13 @@ export function invalidConfig(): string[] {
   const version = process.env.AZURE_OPENAI_API_VERSION;
   if (version && !isKnownApiVersion(version)) {
     invalid.push("AZURE_OPENAI_API_VERSION");
+  }
+
+  // A typo here would otherwise be dropped silently and the model would run
+  // at its default effort - billed, slower, and invisible.
+  const effort = (process.env.AZURE_OPENAI_REASONING_EFFORT ?? "").trim();
+  if (effort && !REASONING_EFFORTS.has(effort)) {
+    invalid.push("AZURE_OPENAI_REASONING_EFFORT");
   }
 
   return invalid;

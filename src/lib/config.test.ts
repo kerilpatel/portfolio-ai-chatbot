@@ -20,6 +20,7 @@ const KEYS = [
   "AZURE_OPENAI_API_VERSION",
   "AZURE_OPENAI_TIMEOUT_MS",
   "AZURE_OPENAI_REASONING_MODEL",
+  "AZURE_OPENAI_REASONING_EFFORT",
 ];
 const saved = Object.fromEntries(KEYS.map((k) => [k, process.env[k]]));
 
@@ -136,6 +137,31 @@ describe("generationParams", () => {
     assert.ok(!("temperature" in params), "temperature is rejected");
   });
 
+  it("sends the configured reasoning effort to a reasoning model", () => {
+    process.env.AZURE_OPENAI_REASONING_MODEL = "true";
+    process.env.AZURE_OPENAI_REASONING_EFFORT = "none";
+    assert.equal(generationParams().reasoning_effort, "none");
+  });
+
+  it("sends no effort when unset, leaving the model's default", () => {
+    process.env.AZURE_OPENAI_REASONING_MODEL = "true";
+    delete process.env.AZURE_OPENAI_REASONING_EFFORT;
+    assert.ok(!("reasoning_effort" in generationParams()));
+  });
+
+  // An ordinary deployment rejects the parameter outright.
+  it("never sends an effort to an ordinary deployment", () => {
+    delete process.env.AZURE_OPENAI_REASONING_MODEL;
+    process.env.AZURE_OPENAI_REASONING_EFFORT = "low";
+    assert.ok(!("reasoning_effort" in generationParams()));
+  });
+
+  it("drops an effort it does not recognise rather than sending it", () => {
+    process.env.AZURE_OPENAI_REASONING_MODEL = "true";
+    process.env.AZURE_OPENAI_REASONING_EFFORT = "nil";
+    assert.ok(!("reasoning_effort" in generationParams()));
+  });
+
   it("treats anything other than true as an ordinary deployment", () => {
     for (const value of ["false", "1", "yes", "", "TRUE"]) {
       process.env.AZURE_OPENAI_REASONING_MODEL = value;
@@ -148,6 +174,14 @@ describe("generationParams", () => {
 });
 
 describe("invalidConfig", () => {
+  it("reports a reasoning effort it does not recognise", () => {
+    setAll();
+    process.env.AZURE_OPENAI_REASONING_EFFORT = "minimum";
+    assert.deepEqual(invalidConfig(), ["AZURE_OPENAI_REASONING_EFFORT"]);
+    process.env.AZURE_OPENAI_REASONING_EFFORT = "minimal";
+    assert.deepEqual(invalidConfig(), []);
+  });
+
   it("accepts a well-formed endpoint", () => {
     setAll();
     assert.deepEqual(invalidConfig(), []);

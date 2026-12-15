@@ -78,8 +78,8 @@ export type CacheKeyParts = {
   promptVersion: string;
   /** A model swap behind a new deployment name changes the answer. */
   deployment: string;
-  /** Temperature and token caps change the answer too. */
-  params: Record<string, number>;
+  /** Temperature, token caps and reasoning effort change the answer too. */
+  params: Record<string, number | string>;
   /** Only what was forwarded upstream. A follow-up's answer depends on the
    *  turn before it, so two visitors asking "when did you get it?" after
    *  different questions must not share an entry. */
