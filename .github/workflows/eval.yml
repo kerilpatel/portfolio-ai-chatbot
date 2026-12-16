@@ -1,0 +1,95 @@
+name: Eval
+
+# The Promptfoo suite against a real deployment: answers graded by a judge
+# model, 62 rows. Unlike CI it needs credentials and costs money - about
+# ₹6 a run at measured prices - so it does not run on every push.
+#
+# Monthly rather than the weekly the plan first said: four runs a month would
+# spend the ₹30 the cost ceiling keeps for evals (docs/plan.md section 4) on
+# their own, before any run by hand. Run it by hand after any change to the
+# prompt, the corpus or the model.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 8 1 * *"
+
+# One at a time: two runs would share the deployment's 20K TPM and grade
+# each other's rate limits.
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      # The production server, not `next dev`: the same standalone build that
+      # ships, so the eval grades what visitors get. RATE_LIMIT_MAX lifts the
+      # per-visitor ceiling, which the suite would otherwise hit by row 21 and
+      # then grade 40 rate-limit handoffs. No SPEND_STATE_FILE: this run's
+      # spend is the ₹30 kept outside the production cap, not part of it.
+      - name: Start the service
+        env:
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          AZURE_OPENAI_DEPLOYMENT: chat
+          AZURE_OPENAI_API_VERSION: v1
+          AZURE_OPENAI_REASONING_MODEL: "true"
+          AZURE_OPENAI_REASONING_EFFORT: none
+          RATE_LIMIT_MAX: "200"
+          PORT: "3000"
+          HOSTNAME: 127.0.0.1
+        run: |
+          cp -r .next/static .next/standalone/.next/
+          nohup node .next/standalone/server.js > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health | grep -q '"configured":true'; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::service did not come up configured"
+          cat server.log
+          exit 1
+
+      # Fails only below 85%, not on any failed row: the suite is a
+      # measurement, and a red run every month for rows that were already
+      # failing would teach everyone to ignore it. The baseline on 2026-12-16
+      # was 56/62 (90.3%); 85% leaves about three rows for judge noise.
+      - name: Run the suite
+        env:
+          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          PROMPTFOO_PASS_RATE_THRESHOLD: "85"
+        run: |
+          # The judge's provider wants a bare host, not the endpoint URL.
+          export AZURE_OPENAI_API_HOST="${AZURE_OPENAI_ENDPOINT#https://}"
+          export AZURE_OPENAI_API_HOST="${AZURE_OPENAI_API_HOST%/}"
+          npm run eval -- --no-cache -o eval-results.json
+
+      # Questions, answers and grades from the datasets - no visitor content
+      # exists in this run to leak.
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-results
+          path: |
+            eval-results.json
+            server.log
+          retention-days: 30
