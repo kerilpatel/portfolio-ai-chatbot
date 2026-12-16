@@ -50,6 +50,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Every setting the service reads, blanked, as the base of each server below.
+# `next dev` loads .env.local, and a developer with real credentials there got
+# a phase-one server that was configured - seven checks failing and real Azure
+# calls billed - while CI, with no such file, stayed green. Next never lets an
+# env file override a variable the process already has, even an empty one,
+# and the service treats empty as unset, so this makes every phase start from
+# the same nothing; each then sets what it means to test.
+HERMETIC_ENV=(
+  AZURE_OPENAI_ENDPOINT= AZURE_OPENAI_API_KEY= AZURE_OPENAI_DEPLOYMENT=
+  AZURE_OPENAI_API_VERSION= AZURE_OPENAI_REASONING_MODEL=
+  AZURE_OPENAI_REASONING_EFFORT= AZURE_OPENAI_TIMEOUT_MS=
+  AZURE_OPENAI_EMBEDDING_DEPLOYMENT= ALLOWED_ORIGIN= TRUSTED_PROXY_HOPS=
+  TRUST_X_REAL_IP= RATE_LIMIT_MAX= CACHE_TTL_SECONDS= MONTHLY_SPEND_CAP_INR=
+  SPEND_STATE_FILE= SPEND_INR_PER_M_INPUT= SPEND_INR_PER_M_CACHED_INPUT=
+  SPEND_INR_PER_M_OUTPUT= BUILD_SHA=
+)
+
 # A distinct client per case, so one case cannot consume another's allowance.
 client() { echo "198.51.100.$((RANDOM % 200 + 1))"; }
 
@@ -169,7 +186,8 @@ fi
 
 echo "starting dev server on :${PORT} (no Azure credentials)"
 set -m
-ALLOWED_ORIGIN="$ORIGIN" npx next dev -p "$PORT" > "$LOG" 2>&1 &
+env "${HERMETIC_ENV[@]}" ALLOWED_ORIGIN="$ORIGIN" \
+  npx next dev -p "$PORT" > "$LOG" 2>&1 &
 SERVER_PID=$!
 set +m
 
@@ -293,6 +311,7 @@ cleanup_stream() {
 trap 'cleanup; cleanup_stream' EXIT
 
 set -m
+env "${HERMETIC_ENV[@]}" \
 AZURE_OPENAI_ENDPOINT="http://127.0.0.1:${STUB_PORT}" \
 AZURE_OPENAI_API_KEY=stub \
 AZURE_OPENAI_DEPLOYMENT=stub \
@@ -748,6 +767,7 @@ BUDGET_LOG="$(mktemp)"
 trap 'cleanup; cleanup_stream; rm -f "$BUDGET_LOG"' EXIT
 
 set -m
+env "${HERMETIC_ENV[@]}" \
 AZURE_OPENAI_ENDPOINT="http://127.0.0.1:${STUB_PORT}" \
 AZURE_OPENAI_API_KEY=stub \
 AZURE_OPENAI_DEPLOYMENT=stub \
