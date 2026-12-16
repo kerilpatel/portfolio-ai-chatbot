@@ -214,7 +214,9 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       serves cached replies once spent, and shows on `/api/health` as
       `budget`. A smoke phase proves the route refuses past the cap and that
       only one prompt reached the model. Measured live: about ₹0.028 a turn.
-- [ ] Measure one full eval run's cost and keep it within ₹20-30 (Day 3).
+- [x] Measure one full eval run's cost and keep it within ₹20-30. Measured
+      2026-12-16: ₹6.0 a run, ₹1.37 of answers and ₹4.67 of judging (the
+      judge carries the ground truth, ~2.7K tokens a call).
 - [ ] Per-conversation question cap (default 8), ending in the email handoff.
 - [ ] Graceful handoff on every failure path (section 4). Server side done:
       `src/lib/handoff.ts` defines the reply, and the 429, upstream failure,
@@ -241,8 +243,24 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       a `not-contains` assertion fails loudly if a fallback reply is graded as
       an answer. The suite sends 49 requests against a default limit of 20, so
       29 rows were being graded against the rate-limit message.
-- [ ] Add the Promptfoo eval run to CI - needs Azure credentials as repo
-      secrets and a filled-in golden dataset first.
+- [x] Add the Promptfoo eval run to CI: `.github/workflows/eval.yml`, by hand
+      and on the 1st of each month - not weekly, since four ₹6 runs would
+      spend the eval headroom on their own. Grades the standalone build,
+      fails below 85%. Secrets `AZURE_OPENAI_ENDPOINT` and
+      `AZURE_OPENAI_API_KEY`.
+- [x] First real eval baseline, 2026-12-16: **56/62 (90.3%)**. The first
+      attempt read 29%, and almost none of that was the bot. Three faults in
+      the measurement and two in production came out of it:
+      the grounding filter rejected the owner's own bolded email (11 rows,
+      and live visitors asking how to reach him); a prompt stopped by
+      Azure's content filter was reported as a fault (2 rows); the default
+      rubric failed real employers for lack of ground truth; and the shared
+      20K TPM drew 429s at concurrency 4, then 2. Remaining failures, all
+      genuine: the Gida answer omits the title, two reference answers miss a
+      named referee, two follow-ups lose the referent, and the weather row
+      redirects vaguely.
+- [ ] Fix the six baseline failures above - prompt and corpus work, scored
+      by rerunning the suite.
 - [x] Audited the `unknown` rows against what retrieval now injects, and two
       had stopped testing what they claimed. "What certifications do you
       hold?" duplicated the `factual` row "What certifications do you have?"
@@ -256,18 +274,11 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       misattribution; rewritten to forbid borrowing a tenure figure. A unit
       test now enforces the general rule, since this is the second time
       retrieval has quietly changed what an `unknown` row tests.
-- [ ] Make the eval provider send `history`, so the six rows in
-      `eval/followup-dataset.csv` can actually run. The golden dataset is
-      single-turn, so the follow-up path added on 2026-11-26 is invisible to
-      the eval - the same blind spot the corpus had before the retrieval rows
-      were added. The obstacle is specific: `history` has to reach the
-      endpoint as a JSON array, and an object `body` in the provider config
-      appears to substitute variables as escaped strings, which the endpoint
-      rejects with 400 before the model is called - so every row would fail
-      for a reason unrelated to the answer. Promptfoo is not installed and
-      the suite cannot run without credentials, so this could not be settled
-      by trying it; resolve it when the credentials exist. Meanwhile the rows
-      are pinned by unit tests rather than left unreferenced.
+- [x] Make the eval provider send `history`, so the six rows in
+      `eval/followup-dataset.csv` run. The obstacle was as suspected - a
+      templated body sends the CSV cell as a string, which the endpoint
+      rejects - so `eval/chat-provider.ts` parses it and sends the array.
+      4/6 pass at baseline.
 - [x] Write the system prompt (`src/lib/system-prompt.ts`) — scoping + grounding.
 - [x] Real `about-me` content, taken from the portfolio site's own source so
       the two cannot drift. Moved the cacheable prefix from ~350-465 tokens to

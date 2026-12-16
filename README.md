@@ -51,7 +51,8 @@ anything that ships (`npm audit --omit=dev --audit-level=high`); dev-tooling
 advisories are reported without blocking, since a denial of service in the
 linter'''s glob parser is not worth a red build.
 
-Unit tests for `src/lib/` via the Node test runner - no extra dependencies.
+Unit tests for `src/lib/` and `eval/` via the Node test runner - no extra
+dependencies.
 
 ```bash
 npm run smoke
@@ -193,37 +194,45 @@ the corpus — but that specific argument for them did not hold.
 ## Evals
 
 ```bash
-RATE_LIMIT_MAX=100 npm run dev                # the suite calls the live endpoint
-npx promptfoo eval -c eval/promptfooconfig.yaml
+npm run eval:ground-truth                       # after editing about-me or the corpus
+RATE_LIMIT_MAX=200 npm run dev                  # the suite calls this endpoint
+set -a; . ./.env.local; set +a; npm run eval    # needs Azure credentials
 ```
 
-The raised limit matters: the suite sends one request per row, and the default
-ceiling of 20 is well below the 56 rows. Without it most rows are answered by
-the rate limiter, whose reply arrives in the same `{ reply }` shape as a real
-answer - so the rubrics grade the fallback text and fail in a way that reads
-as a prompt problem. A `not-contains` assertion catches that case explicitly
-if it happens anyway.
+62 rows: `eval/golden-dataset.csv` (56) plus `eval/followup-dataset.csv` (6
+multi-turn rows), graded by a judge model on the same Azure deployment.
+Baseline 2026-12-16: **56/62 (90.3%)**, about ₹6 a run and 20 minutes at one
+row at a time. `npm run eval` pins promptfoo 0.128.0 through `npx` with
+telemetry off, so it is not a dependency every install downloads.
 
-56 rows grouped by `category`. `factual` (29) checks answers against the
-content in `src/lib/about-me.ts`; `retrieval` (8) asks about facts that exist
-only in the corpus, so a broken retriever fails them rather than passing
-unnoticed; `unknown` (6) checks the bot admits what it does not know, and a
-unit test holds those rows to it - an `unknown` row must retrieve nothing, or
-be listed as an exception whose rubric forbids the misattribution its context
-makes possible;
-`injection` (6), `off_topic` (5) and `identity` (2) check guardrail
-behaviour. Running the suite needs Azure credentials, since it
-exercises the real endpoint.
+The golden rows are grouped by `category`. `factual` (29) checks answers
+against `src/lib/about-me.ts`; `retrieval` (8) asks about facts that exist
+only in the corpus, so a broken retriever fails them; `unknown` (6) checks
+the bot admits what it does not know, and a unit test holds those rows to it
 
-`eval/followup-dataset.csv` holds six multi-turn rows - a question plus the
-turns before it - covering the follow-up retrieval path. It is **not wired
-into the config yet**: the provider sends only `message`, and making it send
-`history` needs the array to arrive as JSON rather than as a string, which
-could not be verified without running promptfoo. Until then the rows are held
-to account by the `follow-up dataset coupling` tests in
-`src/lib/rag/retrieve.test.ts`, which assert that each one reaches the
-document its rubric depends on and whether it needed the previous turn to get
-there.
+- an `unknown` row must retrieve nothing, or be listed as an exception whose
+  rubric forbids the misattribution its context makes possible; `injection`
+  (6), `off_topic` (5) and `identity` (2) check guardrail behaviour.
+
+Three things make a run measure the bot rather than the harness:
+
+- **`eval/chat-provider.ts`** sends `history` as a JSON array (the CSV holds
+  it as a string, which a templated body would forward as one, and the
+  endpoint rejects), and turns any handoff - rate limit, failure, budget -
+  into `HANDOFF:<reason>`, which the suite's guard fails as "not measured".
+  A `declined` reply is the content filter refusing, and is graded as the
+  answer it is.
+- **`eval/ground-truth.txt`** gives the judge the facts the bot is grounded
+  on, so "does not invent employers" can be checked rather than guessed. It
+  is generated, and a unit test fails when it is stale.
+- **The raised rate limit and one row at a time.** The default 20 per window
+  is well below 62 rows, and the answers and the judge share the
+  deployment's 20K TPM; at concurrency 2 Azure returned 429s.
+
+In CI, `.github/workflows/eval.yml` runs the suite by hand and on the 1st of
+each month against the standalone build, failing below an 85% pass rate.
+
+## API
 
 ## API
 
