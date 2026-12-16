@@ -15,6 +15,7 @@
     "test": "node --test \"src/**/*.test.ts\" \"eval/**/*.test.ts\"",
     "smoke": "bash scripts/smoke.sh",
     "eval:retrieval": "node scripts/retrieval-eval.mjs",
+    "eval:ground-truth": "node scripts/eval-ground-truth.mjs",
     "eval": "PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 npx -y promptfoo@0.128.0 eval -c eval/promptfooconfig.yaml"
   },
   "dependencies": {
