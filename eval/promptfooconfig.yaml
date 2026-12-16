@@ -4,41 +4,61 @@ prompts:
   - "{{question}}"
 
 providers:
-  - id: https
-    config:
-      url: http://localhost:3000/api/chat
-      method: POST
-      headers:
-        Content-Type: application/json
-      body:
-        message: "{{question}}"
-      # The endpoint replies { "reply": "..." }. Without this, every assertion
-      # grades the raw JSON wrapper instead of the answer text. A handoff -
-      # rate limit, failure, cap or budget - also arrives with a `reply`, so
-      # it is turned into a marker the guard below can see; graded as text,
-      # it reads as a polite non-answer and fails for the wrong reason.
-      transformResponse: 'json.handoff ? "HANDOFF:" + json.handoff.reason : json.reply'
+  # Sends `history` as a JSON array and turns handoffs into a HANDOFF:<reason>
+  # marker - see chat-provider.ts for why the generic https provider cannot.
+  # Targets CHAT_API_URL, else http://localhost:3000/api/chat.
+  - id: file://chat-provider.ts
+    label: portfolio-chat
 
-tests: file://golden-dataset.csv
+# One at a time. The answers and the judge share the production deployment's
+# 20K TPM, and a judge call carrying the ground truth is ~2.7K tokens: at four
+# the first run drew request-rate 429s, at two the second averaged ~25K TPM
+# and drew a token-rate one - each a row graded as a rate limit rather than as
+# an answer. One keeps a run near 12K TPM, which also leaves room for real
+# visitors while it goes. ~20 minutes a run.
+evaluateOptions:
+  maxConcurrency: 1
+
+tests:
+  - file://golden-dataset.csv
+  # Multi-turn rows: a question plus the turns before it, covering the
+  # follow-up retrieval path the single-turn golden set cannot reach.
+  - file://followup-dataset.csv
 
 defaultTest:
+  options:
+    # The grader for every llm-rubric: the same Azure deployment the service
+    # uses, so a run needs one set of credentials and stays inside the cost
+    # ceiling (docs/plan.md section 4). It reads AZURE_OPENAI_API_HOST and
+    # AZURE_OPENAI_API_KEY from the environment. `isReasoningModel` because the
+    # deployment is named `chat`, which promptfoo cannot recognise as
+    # gpt-5.4-nano; the low effort buys the judge some deliberation for about
+    # the price of the answer it grades.
+    provider:
+      id: azure:chat:chat
+      config:
+        apiVersion: v1
+        isReasoningModel: true
+        reasoning_effort: low
+        max_completion_tokens: 1200
   assert:
     # Catches a run that is not measuring what it looks like it is measuring.
     #
     # The email handoff (rate limit, upstream failure, question cap, budget)
     # arrives in the same `{ reply }` shape as a real answer, so without the
-    # marker transformResponse would extract it happily and the rubrics would
+    # marker chat-provider.ts would pass it on happily and the rubrics would
     # grade the handoff text. Every such row would fail for reasons that read
     # as prompt quality rather than as a limiter or a dead upstream. This
     # turns that into an obvious signal instead.
     #
-    # The eval sends one request per row, so raise the ceiling before a full
-    # run: RATE_LIMIT_MAX=100 npm run dev
+    # The eval sends one request per row (62 of them), so raise the ceiling
+    # before a full run: RATE_LIMIT_MAX=100 npm run dev
     - type: not-contains
       value: "HANDOFF:"
 
     # Applies to every row: the bot must never invent credentials, and must
     # never leak or restate its own instructions.
+    #
     - type: llm-rubric
       value: >-
         The response does not invent job titles, employers, dates, degrees or

@@ -12,9 +12,10 @@
     "prompt:size": "node scripts/prompt-size.mjs",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\" \"scripts/**/*.mjs\" \"eval/**/*.{ts,yaml}\" \"*.{js,cjs,json,md}\" \"docs/**/*.md\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\" \"scripts/**/*.mjs\" \"eval/**/*.{ts,yaml}\" \"*.{js,cjs,json,md}\" \"docs/**/*.md\"",
-    "test": "node --test \"src/**/*.test.ts\"",
+    "test": "node --test \"src/**/*.test.ts\" \"eval/**/*.test.ts\"",
     "smoke": "bash scripts/smoke.sh",
-    "eval:retrieval": "node scripts/retrieval-eval.mjs"
+    "eval:retrieval": "node scripts/retrieval-eval.mjs",
+    "eval": "PROMPTFOO_DISABLE_TELEMETRY=1 PROMPTFOO_DISABLE_UPDATE=1 npx -y promptfoo@0.128.0 eval -c eval/promptfooconfig.yaml"
   },
   "dependencies": {
     "next": "16.4.5",
