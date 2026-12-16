@@ -39,17 +39,31 @@ const GROUNDING_TEXT = [
  * actually turns up - a profile or repository link - arrives with a scheme or
  * a `www.` nearly every time.
  */
-const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>()[\]"'`]+/gi;
+const URL_PATTERN = /(?:https?:\/\/|www\.)[^\s<>()[\]"'`*~]+/gi;
 
 /** Requires a dot in the domain, so `@mentions` and `React@19` are not
- *  mistaken for addresses. */
-const EMAIL_PATTERN = /[^\s<>()[\]"'`@]+@[^\s<>()[\]"'`@]+\.[a-z]{2,}/gi;
+ *  mistaken for addresses.
+ *
+ *  Neither pattern takes `*` or `~`. The model writes markdown, and bolds
+ *  contact details as often as not; with those characters allowed,
+ *  `**you@x.com**` matched as `**you@x.com`, failed the exact address check,
+ *  and the owner's own address was withheld as invented. Neither can appear
+ *  in a hostname, and in an address they are legal but vanishingly rare - a
+ *  rejected real address there costs a handoff, a missed invented one would
+ *  cost a visitor writing to a stranger. */
+const EMAIL_PATTERN = /[^\s<>()[\]"'`@*~]+@[^\s<>()[\]"'`@*~]+\.[a-z]{2,}/gi;
 
 /** Sentence punctuation clinging to the end of a match: "see https://x.com."
  *  and "(https://x.com)" both carry one. */
 const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/;
 
-const strip = (match: string) => match.replace(TRAILING_PUNCTUATION, "");
+/** Underscore emphasis, `_you@x.com_`. Unlike `*` it cannot be excluded from
+ *  the patterns - underscores are common inside paths and addresses - so it
+ *  is only trimmed from the ends. */
+const UNDERSCORE_EMPHASIS = /^_+|_+$/g;
+
+const strip = (match: string) =>
+  match.replace(TRAILING_PUNCTUATION, "").replace(UNDERSCORE_EMPHASIS, "");
 
 function hostOf(raw: string): string | undefined {
   const absolute = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;

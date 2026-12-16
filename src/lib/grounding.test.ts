@@ -46,6 +46,23 @@ describe("ungroundedContacts: what the corpus vouches for", () => {
   // The grounding text names two subdomains and never the site itself, so a
   // true sentence about the portfolio would otherwise cost the visitor a real
   // answer.
+  // Found by the first live eval run: the model bolds contact details, and
+  // the asterisks were captured as part of the match - so `**you@x.com`
+  // failed an exact address check and every "how do I reach you?" answer was
+  // withheld behind the email handoff, 11 rows of 62.
+  it("passes links and addresses wrapped in markdown emphasis", () => {
+    for (const reply of [
+      `Email me at **${EMAIL}**.`,
+      `Email: *${EMAIL}*`,
+      `Email: _${EMAIL}_`,
+      `Try it at **${LUMEN}**`,
+      `**Lumen** (${LUMEN}) and ~~old~~ **${LOGATOR}**!`,
+      `- **Email:** **${EMAIL}**\n- **Site:** ***${LUMEN}***`,
+    ]) {
+      assert.deepEqual(ungroundedContacts(reply), [], reply);
+    }
+  });
+
   it("passes a parent domain of a grounded host", () => {
     assert.deepEqual(ungroundedContacts("More on https://kerilpatel.com"), []);
   });
@@ -85,6 +102,16 @@ describe("ungroundedContacts: what it catches", () => {
 
   // Parenthood runs one way only. A parent of a grounded host is grounded;
   // inventing a new subdomain is not grounded by its parent existing.
+  it("still catches an invented link or address in bold", () => {
+    assert.deepEqual(
+      ungroundedContacts("See **https://github.com/keril/logator**."),
+      ["https://github.com/keril/logator"],
+    );
+    assert.deepEqual(ungroundedContacts("Mail **keril@gmail.com**"), [
+      "keril@gmail.com",
+    ]);
+  });
+
   it("catches a sibling subdomain of a grounded host", () => {
     assert.deepEqual(
       ungroundedContacts("Blog at https://blog.kerilpatel.com"),
