@@ -26,8 +26,12 @@ export type HandoffReason =
   | "question_cap"
   /** The per-IP rate limit. */
   | "rate_limited"
-  /** Anything broke - upstream, timeout, filter, grounding, config. */
+  /** Anything broke - upstream, timeout, grounding, config. */
   | "unavailable"
+  /** Azure's content filter stopped the prompt or the reply. Nothing broke
+   *  and a retry would be stopped the same way, so the wording must not say
+   *  "trouble" - it declines, and still leaves the door open. */
+  | "declined"
   /** The month's model budget is spent. */
   | "budget";
 
@@ -52,6 +56,9 @@ const REPLIES: Record<HandoffReason, string> = {
   unavailable:
     "Looks like I'm having some trouble answering that right now, but I'd " +
     "still love to help - send me an email and I'll be happy to connect.",
+  declined:
+    "That's not something I can help with here. If you'd like to talk " +
+    "about my work, though, drop me an email - I'd be happy to connect.",
   budget:
     "I've answered all the questions I can for now, but I'd love to keep " +
     "the conversation going - drop me an email and I'll get back to you.",

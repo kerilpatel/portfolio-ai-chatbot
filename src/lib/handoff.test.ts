@@ -14,6 +14,7 @@ const REASONS: HandoffReason[] = [
   "question_cap",
   "rate_limited",
   "unavailable",
+  "declined",
   "budget",
 ];
 

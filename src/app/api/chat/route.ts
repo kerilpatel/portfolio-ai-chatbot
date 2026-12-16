@@ -42,6 +42,10 @@ import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
  */
 const UNAVAILABLE = handoffReply("unavailable");
 
+/** For Azure's content filter, on the prompt or the reply: the service
+ *  declined, nothing failed, and a retry would be stopped the same way. */
+const DECLINED = handoffReply("declined");
+
 const MAX_MESSAGE_LENGTH = 1000;
 
 /**
@@ -387,6 +391,7 @@ export async function POST(req: NextRequest) {
         stats,
         UNAVAILABLE,
         ungroundedContacts,
+        DECLINED,
       );
 
       /** Shared by every ending, so they cannot drift apart. */
@@ -558,7 +563,7 @@ export async function POST(req: NextRequest) {
     // the one thing the visitor should not be shown.
     if (finishReason === "content_filter") {
       logCompletion("filtered", 200);
-      return reply(UNAVAILABLE, 200);
+      return reply(DECLINED, 200);
     }
 
     // The reason goes in the message because this path logs as
@@ -593,8 +598,30 @@ export async function POST(req: NextRequest) {
     logCompletion("ok", 200);
     return reply({ reply: answer }, 200);
   } catch (error) {
-    console.error("[api/chat] upstream failure", error);
     if (!charged) recordFailedCall(error);
+    const upstream = upstreamFields(error);
+
+    // Azure's filter stopping the *prompt* arrives as a thrown 400, not as a
+    // finish reason, so it lands here. It is the same decision as a filtered
+    // reply - the service declining - and was being filed as an upstream
+    // error with a 502, which read as Azure down and told the visitor so.
+    // Found by the first live eval run, on the injection rows.
+    if (upstream.upstreamCode === "content_filter") {
+      logRequest(client, {
+        outcome: "filtered",
+        status: 200,
+        latencyMs: Date.now() - startedAt,
+        clientKeySource,
+        promptVersion: SYSTEM_PROMPT_VERSION,
+        messageChars: message.length,
+        historyMessages: history.messages.length,
+        ...retrievalFields(retrieved, usedHistory),
+        ...upstream,
+      });
+      return reply(DECLINED, 200);
+    }
+
+    console.error("[api/chat] upstream failure", error);
     logRequest(client, {
       outcome: "upstream_error",
       status: 502,
@@ -604,7 +631,7 @@ export async function POST(req: NextRequest) {
       messageChars: message.length,
       historyMessages: history.messages.length,
       ...retrievalFields(retrieved, usedHistory),
-      ...upstreamFields(error),
+      ...upstream,
     });
     return reply(UNAVAILABLE, 502);
   }

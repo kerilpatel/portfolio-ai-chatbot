@@ -47,6 +47,26 @@ const FILTER_SENTINEL = "__filter__";
  * answer, and the guardrail only fires on content.
  */
 const UNGROUNDED_SENTINEL = "__ungrounded__";
+
+/**
+ * `__blocked__` answers the way Azure does when its content filter stops the
+ * *prompt*: a 400 before any generation, with code `content_filter`. Distinct
+ * from `__filter__`, which is the *completion* being stopped and arrives as a
+ * 200 with that finish reason. The route has to recognise both as the filter
+ * declining, not as Azure failing.
+ */
+const BLOCK_SENTINEL = "__blocked__";
+const AZURE_PROMPT_FILTERED = {
+  error: {
+    message:
+      "The response was filtered due to the prompt triggering Azure OpenAI's " +
+      "content management policy.",
+    type: null,
+    param: "prompt",
+    code: "content_filter",
+    status: 400,
+  },
+};
 const UNGROUNDED_WORDS = [
   "You can ",
   "find the ",
@@ -188,6 +208,7 @@ http
 
     let wantsStream = false;
     let shouldFail = false;
+    let blocked = false;
     let finishReason = "stop";
     let ungrounded = false;
     try {
@@ -205,6 +226,7 @@ http
           (m) => typeof m.content === "string" && m.content.includes(sentinel),
         );
       shouldFail = asked(FAIL_SENTINEL);
+      blocked = asked(BLOCK_SENTINEL);
       ungrounded = asked(UNGROUNDED_SENTINEL);
       finishReason = asked(FILTER_SENTINEL)
         ? "content_filter"
@@ -213,6 +235,12 @@ http
           : "stop";
     } catch {
       // Treat an unparseable body as non-streaming; the route validates it.
+    }
+
+    if (blocked) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(AZURE_PROMPT_FILTERED));
+      return;
     }
 
     if (shouldFail) {

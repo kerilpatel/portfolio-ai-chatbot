@@ -77,6 +77,9 @@ export async function* streamSSE(
   stats: StreamStats,
   fallback: HandoffReply,
   verify?: (text: string) => string[],
+  /** Sent instead of `fallback` when the content filter stopped the reply:
+   *  the filter declining is not the service failing, and says so. */
+  declined?: HandoffReply,
 ): AsyncGenerator<string> {
   try {
     for await (const chunk of chunks) {
@@ -122,7 +125,9 @@ export async function* streamSSE(
   } catch (error) {
     stats.failed = true;
     stats.error = error;
-    yield failureFrame(fallback);
+    yield failureFrame(
+      stats.finishReason === "content_filter" && declined ? declined : fallback,
+    );
   }
 
   yield `data: ${SSE_DONE}\n\n`;

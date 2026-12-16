@@ -120,6 +120,7 @@ out = pathlib.Path(sys.argv[1])
     json.dumps({"message": "__truncate__", "stream": True})
 )
 (out / "filtered.json").write_text(json.dumps({"message": "__filter__"}))
+(out / "blocked.json").write_text(json.dumps({"message": "__blocked__"}))
 (out / "filtered-stream.json").write_text(
     json.dumps({"message": "__filter__", "stream": True})
 )
@@ -509,8 +510,10 @@ FILTERED="$(stopped filtered.json)"
 sleep 1
 check "a filtered reply answers 200, not 502" 200 \
   "$(printf '%s' "$FILTERED" | tail -1)"
-check "a filtered reply sends the email handoff" 1 \
-  "$(printf '%s' "$FILTERED" | grep -c '"handoff":{"reason":"unavailable"')"
+# Declined, not "having trouble": nothing broke, and a retry would be
+# stopped the same way.
+check "a filtered reply declines rather than reporting trouble" 1 \
+  "$(printf '%s' "$FILTERED" | grep -c '"handoff":{"reason":"declined"')"
 check "a filtered reply is logged as filtered" 1 \
   "$(grep -c '"outcome":"filtered"' "$STREAM_LOG")"
 check "a filtered reply names the reason" 1 \
@@ -524,10 +527,31 @@ check "a filtered reply still reports token spend" 1 \
 
 # Blocked mid-stream the 200 is already on the wire, so only the log can tell
 # the endings apart - which is the whole argument for tracking the reason.
-ask_stream filtered-stream.json
+FILTERED_STREAM="$(curl -s -N --max-time 12 -X POST "${STREAM_BASE}/api/chat" \
+  -H "X-Forwarded-For: $(client)" -H 'Content-Type: application/json' \
+  --data-binary "@${FIXTURES}/filtered-stream.json")"
 sleep 1
 check "a filtered stream is logged as filtered" 2 \
   "$(grep -c '"outcome":"filtered"' "$STREAM_LOG")"
+check "a filtered stream ends with the declined frame" 1 \
+  "$(printf '%s' "$FILTERED_STREAM" | grep -c '"handoff":{"reason":"declined"')"
+
+# The filter can also stop the *prompt*, and Azure says so differently: a 400
+# with code content_filter, before anything is generated. It was filed as an
+# upstream error with a 502, and the visitor told the bot was having trouble -
+# found on the injection rows of the first live eval run.
+BLOCKED="$(stopped blocked.json)"
+sleep 1
+check "a blocked prompt answers 200, not 502" 200 \
+  "$(printf '%s' "$BLOCKED" | tail -1)"
+check "a blocked prompt declines" 1 \
+  "$(printf '%s' "$BLOCKED" | grep -c '"handoff":{"reason":"declined"')"
+check "a blocked prompt is logged as filtered" 3 \
+  "$(grep -c '"outcome":"filtered"' "$STREAM_LOG")"
+check "a blocked prompt keeps Azure's code in the log" 1 \
+  "$(grep '"outcome":"filtered"' "$STREAM_LOG" | grep -c '"upstreamCode":"content_filter"')"
+check "a blocked prompt is not an upstream error" 0 \
+  "$(grep -c '"upstreamCode":"content_filter".*"outcome":"upstream_error"\|"outcome":"upstream_error".*"upstreamCode":"content_filter"' "$STREAM_LOG")"
 
 # The ordinary ending is reported too. A field that appears only when
 # something went wrong says nothing by its absence.
