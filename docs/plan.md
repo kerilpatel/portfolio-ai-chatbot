@@ -389,8 +389,17 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       live on 17 Dec: "Which languages do you program in, and where?"
       retrieved `skills-detail#0` through vectors alone, an off-topic
       question retrieved nothing, and both logged `vectorLookup: ok` with no
-      stale hits. Not yet re-graded by the Promptfoo suite, which costs
-      about ₹6 a run.
+      stale hits. Re-graded by the Promptfoo suite in CI (run 50126930485,
+      about ₹6): 53/62, against 54/62 for the lexical-only CI run - inside
+      the run-to-run spread (the same lexical build scored 56 locally).
+      Of the four rows that newly failed, two received exactly the context
+      lexical retrieval gives, so they are grading variance; one ("testing or
+      attention to detail") gained the right reference (Bret Anno) and still
+      failed on phrasing; one ("time at Gida Technologies") gained an
+      irrelevant Zebra reference at similarity 0.419 - the noise a bar this
+      low admits. Two vector lookups timed out, both on the first requests
+      after the server started, when connections are cold; every later one
+      succeeded.
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row
