@@ -372,7 +372,11 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       `npm run eval:embeddings` to rebuild), still with no credentials:
       recall 19/19, quiet 18/18, breadth 34 -> 39 documents, and 1 of 10 new
       paraphrase rows reached (lexical alone: 0), with 0.008 of headroom
-      under the vector bar - all gated.
+      under the vector bar - all gated. `npm run index:corpus` uploads the
+      fixture's chunk vectors to `portfolio-corpus` on the free search
+      service (17 documents, ids, hashes and vectors only, no text); it is
+      idempotent and recreates the index if the service ever loses it. The
+      index's scores convert exactly to the fixture's cosine (2 - 1/score).
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row

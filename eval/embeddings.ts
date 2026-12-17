@@ -21,6 +21,10 @@ import { readFileSync } from "node:fs";
 
 import { type Chunk, chunkCorpus, contentHash } from "../src/lib/rag/chunk.ts";
 import { CORPUS } from "../src/lib/rag/corpus.ts";
+import {
+  EMBEDDING_DIMENSIONS,
+  EMBEDDING_MODEL,
+} from "../src/lib/rag/embedding.ts";
 import { VECTOR_K, type VectorHit } from "../src/lib/rag/hybrid.ts";
 import {
   type TurnVectors,
@@ -36,13 +40,7 @@ import {
   readGoldenRows,
 } from "./expectations.ts";
 
-export const EMBEDDING_MODEL = "text-embedding-3-small";
-/**
- * Fewer than the model's native 1536: measured at both, the separation
- * between on-topic and off-topic questions is no better at 1536, and 512
- * keeps the fixture and the free-tier index a third of the size.
- */
-export const EMBEDDING_DIMENSIONS = 512;
+export { EMBEDDING_DIMENSIONS, EMBEDDING_MODEL };
 
 export const FIXTURE_URL = new URL("./embeddings.json", import.meta.url);
 
