@@ -367,7 +367,12 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       anyway, as the plan's hybrid, with the bar set for silence over recall.
       Progress: reciprocal rank fusion (`hybrid.ts`, k = 60, shared ranks so
       lexical ties stay tied) is in; with no qualifying vector hit the lexical
-      ranking passes through unchanged.
+      ranking passes through unchanged. The retrieval eval now measures the
+      hybrid from a committed embeddings fixture (`eval/embeddings.json`,
+      `npm run eval:embeddings` to rebuild), still with no credentials:
+      recall 19/19, quiet 18/18, breadth 34 -> 39 documents, and 1 of 10 new
+      paraphrase rows reached (lexical alone: 0), with 0.008 of headroom
+      under the vector bar - all gated.
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row
