@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { type CorpusDocument } from "./corpus.ts";
 
 /**
@@ -78,4 +80,19 @@ export function chunkDocument(document: CorpusDocument): Chunk[] {
 
 export function chunkCorpus(documents: CorpusDocument[]): Chunk[] {
   return documents.flatMap(chunkDocument);
+}
+
+/**
+ * A short, stable fingerprint of a text: the first 16 hex digits of its
+ * SHA-256.
+ *
+ * Two things key on it. The search index stores it beside each chunk's
+ * vector, and the route ignores a hit whose fingerprint no longer matches the
+ * local chunk - after a corpus edit, a stale vector describes text the prompt
+ * would not receive. And the eval's embeddings fixture is keyed by it, so a
+ * changed question or chunk shows up as a missing vector rather than a stale
+ * one. 64 bits is plenty for a few hundred texts.
+ */
+export function contentHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex").slice(0, 16);
 }
