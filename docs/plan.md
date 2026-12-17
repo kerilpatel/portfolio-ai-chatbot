@@ -346,7 +346,7 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       their copy while the metrics described a corpus that had moved.
       Verified load-bearing by pointing one expectation at the wrong document
       and confirming the named test fails.
-- [ ] Add embedding-based retrieval alongside the lexical stage, for the
+- [x] Add embedding-based retrieval alongside the lexical stage, for the
       hybrid approach section 3 asks for. Needs the search resource and an
       embedding deployment. The reason recorded here was wrong and is worth
       keeping as a correction rather than quietly deleting: this item used to
@@ -385,7 +385,12 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       request log records `vectorLookup` (ok, off, failed) and any stale
       hits. The deploy workflow runs the indexer before shipping the code
       (GitHub secrets AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY), and
-      the monthly eval runs with vectors on, as production does.
+      the monthly eval runs with vectors on, as production does. Verified
+      live on 17 Dec: "Which languages do you program in, and where?"
+      retrieved `skills-detail#0` through vectors alone, an off-topic
+      question retrieved nothing, and both logged `vectorLookup: ok` with no
+      stale hits. Not yet re-graded by the Promptfoo suite, which costs
+      about ₹6 a run.
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row
