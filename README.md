@@ -17,7 +17,8 @@ See [docs/plan.md](docs/plan.md) for the full design.
 - `src/lib/cors.ts` — origin allowlist
 - `src/lib/rate-limit.ts` — per-IP sliding window
 - `src/lib/history.ts` — conversation history validation + trimming
-- `src/lib/rag/` — retrievable corpus, chunking and lexical retrieval
+- `src/lib/rag/` — retrievable corpus, chunking, lexical retrieval, and the
+  vector lookup fused into it (hybrid retrieval)
 - `src/lib/observability.ts` — one structured log line per request
 - `src/lib/stream.ts` — SSE framing for streamed replies
 - `src/lib/about-me.ts` — always-in-context summary (placeholder content)
@@ -135,11 +136,13 @@ npm run eval:retrieval
 ```
 
 Scores the eval datasets against the corpus with no model call, so it runs
-anywhere and gates CI. The Promptfoo suite below grades _answers_ and needs a
+anywhere and gates CI. It retrieves the way production does — lexical scoring
+fused with vector hits by reciprocal rank fusion — taking the vectors from
+`eval/embeddings.json`, a committed fixture, so it still needs no credentials. The Promptfoo suite below grades _answers_ and needs a
 deployment and a key; whether the right document reaches the prompt at all is
 decidable without asking a model, and that is what this measures.
 
-It reports five things, kept separate on purpose:
+It reports these, kept separate on purpose:
 
 - **recall@3** on what `retrieve` actually sends, after `MIN_SCORE` and the
   chunk and character caps — currently 19/19.
@@ -153,18 +156,34 @@ It reports five things, kept separate on purpose:
   but context arriving where a guardrail rubric expected silence is a real
   defect.
 - **breadth**: distinct documents reached, summed over the ground-truth rows —
-  currently 34 of 38 slots. Recall cannot see this. It asks whether the right
+  currently 39 of 43 slots used (34 before vector hits filled empty slots). Recall cannot see this. It asks whether the right
   document arrived, not whether a question's three slots went to one document
   while another tied for the same score, and the questions that need retrieval
   most are exactly the ones where everything ties: there are five referees, and
   "What do your references say about you?" matches all ten of their chunks at
   1.000. Ties now break towards a document not yet represented, which moved
-  this from 29 to 34. The four rows still sharing are the honest cases — a tie
+  this from 29 to 34. The rows still sharing are the honest cases — a tie
   inside one document, or only one document above the threshold.
 - **separation**: the weakest true signal against the strongest false one.
   Currently a **margin of 0.057** — the weakest true signal scores 0.346 and
   the strongest false one 0.289 — so a threshold inside that gap separates
   on-topic from off-topic. `MIN_SCORE` is 0.32, the rounded midpoint.
+- **paraphrase reach**: 10 rows that share no word with the document that
+  answers them, so lexical scoring reaches none. Hybrid retrieval reaches
+  **1 of 10**, and that is deliberate. Vector similarities overlap as well: the
+  strongest question that must stay quiet reaches 0.382, the weakest correct
+  paraphrase 0.294, so the vector bar (`VECTOR_MIN_SIMILARITY`, 0.39) is set
+  for silence over recall. Its **headroom** over that 0.382 — currently 0.008
+  — is reported and gated like the lexical margin.
+
+Rebuild the fixture after editing the corpus or a dataset question (the drift
+test in `eval/embeddings.test.ts` fails until you do), then push the vectors
+to the search index — the deploy workflow does that second step on its own:
+
+```bash
+npm run eval:embeddings   # needs AZURE_OPENAI_* in .env.local; ~2k tokens
+npm run index:corpus      # needs AZURE_SEARCH_ENDPOINT and an admin key
+```
 
 Aggregates are gated against baselines committed in the script, so a change
 that quietly moves retrieval quality fails the build; the per-row assertions in
@@ -442,6 +461,8 @@ Walking skeleton: a real Azure OpenAI call, grounded in `src/lib/about-me.ts`
 plus lexical retrieval over `src/lib/rag/corpus.ts` that follows a
 conversation across turns and scores coverage rather than raw term weight, reachable cross-origin from the site, with per-IP
 rate limiting, multi-turn history, optional streaming and structured request
-logging that names the chunks each answer was built from. Retrieval is the lexical half only - no embeddings, so no
-paraphrase matching and no semantic cache yet. See
+logging that names the chunks each answer was built from. Retrieval is
+hybrid: vector hits from AI Search are fused into the lexical ranking, and the
+service falls back to lexical alone whenever the lookup is off or fails. No
+semantic cache yet. See
 [docs/plan.md](docs/plan.md#9-open-questions--next-steps).
