@@ -63,6 +63,14 @@ export type RequestLog = {
    *  question you actually have when an answer comes back wrong. Omitted when
    *  nothing was retrieved - `retrievedChunks: 0` already says that. */
   retrievedChunkIds?: string[];
+  /** The vector half of retrieval: `off` when unconfigured, `failed` when
+   *  it timed out or errored and the turn fell back to lexical alone. A run
+   *  of `failed` is the free search service gone or the embedding
+   *  deployment throttled - nothing a visitor sees, but worth an alert. */
+  vectorLookup?: "ok" | "off" | "failed";
+  /** Vector hits dropped because the index describes a different corpus
+   *  than this build ships. Non-zero means the indexer has not run. */
+  vectorStaleHits?: number;
   historyMessages?: number;
   promptTokens?: number;
   completionTokens?: number;

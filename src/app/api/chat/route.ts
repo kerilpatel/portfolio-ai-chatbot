@@ -25,6 +25,7 @@ import {
 import { chunkCorpus } from "@/lib/rag/chunk";
 import { CORPUS } from "@/lib/rag/corpus";
 import { retrieveForTurn } from "@/lib/rag/retrieve";
+import { lookupTurnVectors } from "@/lib/rag/vector";
 import {
   checkRateLimit,
   identifyClient,
@@ -205,7 +206,8 @@ export async function POST(req: NextRequest) {
   }
 
   // Retrieved before the config check, and therefore before the try, for two
-  // reasons. It costs a term scan over seventeen static chunks, so running it
+  // reasons. The lexical half is a term scan over seventeen static chunks and
+  // the vector half a soft-failing lookup worth about ₹0.00005, so running it
   // on a request that turns out to be misconfigured wastes nothing worth
   // saving. And it means every request that got past validation reports what
   // retrieval found, so `retrievedChunks: 0` has exactly one meaning - nothing
@@ -218,11 +220,25 @@ export async function POST(req: NextRequest) {
   // everything that does not - otherwise every request is a cache miss. It is
   // also why SYSTEM_PROMPT_VERSION still hashes only the stable part: that is
   // the thing whose changes matter across runs.
-  const { chunks: retrieved, usedHistory } = retrieveForTurn(
+  //
+  // The vector lookup never throws: off, failed or timed out, it returns no
+  // hits and the turn is retrieved lexically, as it was before vectors.
+  const lookup = await lookupTurnVectors(
     message,
     history.messages,
     CORPUS_CHUNKS,
   );
+  const { chunks: retrieved, usedHistory } = retrieveForTurn(
+    message,
+    history.messages,
+    CORPUS_CHUNKS,
+    lookup.vectors,
+  );
+  const retrieval = {
+    ...retrievalFields(retrieved, usedHistory),
+    vectorLookup: lookup.status,
+    ...(lookup.staleHits > 0 ? { vectorStaleHits: lookup.staleHits } : {}),
+  };
 
   // Read before the try: a missing setting is a broken deploy, and logging it
   // as an upstream failure would make the two indistinguishable in the logs -
@@ -242,7 +258,7 @@ export async function POST(req: NextRequest) {
       promptVersion: SYSTEM_PROMPT_VERSION,
       messageChars: message.length,
       historyMessages: history.messages.length,
-      ...retrievalFields(retrieved, usedHistory),
+      ...retrieval,
     });
     return reply(UNAVAILABLE, 502);
   }
@@ -273,7 +289,7 @@ export async function POST(req: NextRequest) {
       promptVersion: SYSTEM_PROMPT_VERSION,
       messageChars: message.length,
       historyMessages: history.messages.length,
-      ...retrievalFields(retrieved, usedHistory),
+      ...retrieval,
       // No token fields: nothing was spent. `cacheHit` is what distinguishes
       // that from Azure declining to report usage.
       cacheHit: true,
@@ -324,7 +340,7 @@ export async function POST(req: NextRequest) {
       promptVersion: SYSTEM_PROMPT_VERSION,
       messageChars: message.length,
       historyMessages: history.messages.length,
-      ...retrievalFields(retrieved, usedHistory),
+      ...retrieval,
     });
     return reply(handoffReply("budget"), 200);
   }
@@ -420,7 +436,7 @@ export async function POST(req: NextRequest) {
           promptVersion: SYSTEM_PROMPT_VERSION,
           messageChars: message.length,
           historyMessages: history.messages.length,
-          ...retrievalFields(retrieved, usedHistory),
+          ...retrieval,
           promptTokens: stats.promptTokens,
           completionTokens: stats.completionTokens,
           cachedTokens: stats.cachedTokens,
@@ -542,7 +558,7 @@ export async function POST(req: NextRequest) {
         promptVersion: SYSTEM_PROMPT_VERSION,
         messageChars: message.length,
         historyMessages: history.messages.length,
-        ...retrievalFields(retrieved, usedHistory),
+        ...retrieval,
         promptTokens: completion.usage?.prompt_tokens,
         completionTokens: completion.usage?.completion_tokens,
         cachedTokens: completion.usage?.prompt_tokens_details?.cached_tokens,
@@ -615,7 +631,7 @@ export async function POST(req: NextRequest) {
         promptVersion: SYSTEM_PROMPT_VERSION,
         messageChars: message.length,
         historyMessages: history.messages.length,
-        ...retrievalFields(retrieved, usedHistory),
+        ...retrieval,
         ...upstream,
       });
       return reply(DECLINED, 200);
@@ -630,7 +646,7 @@ export async function POST(req: NextRequest) {
       promptVersion: SYSTEM_PROMPT_VERSION,
       messageChars: message.length,
       historyMessages: history.messages.length,
-      ...retrievalFields(retrieved, usedHistory),
+      ...retrieval,
       ...upstream,
     });
     return reply(UNAVAILABLE, 502);

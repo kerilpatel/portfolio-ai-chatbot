@@ -380,7 +380,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       The query client (`vector.ts`) embeds the question and the widened
       follow-up query in one call, searches both in parallel under a 1.5 s
       deadline, drops hits whose hash no longer matches the local chunk, and
-      falls back to lexical on any failure. Live: 300-570 ms a turn.
+      falls back to lexical on any failure. Live: 300-570 ms a turn. The
+      route runs it on every turn past validation and rate limiting, and the
+      request log records `vectorLookup` (ok, off, failed) and any stale
+      hits.
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row
