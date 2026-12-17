@@ -52,6 +52,11 @@ jobs:
           AZURE_OPENAI_API_VERSION: v1
           AZURE_OPENAI_REASONING_MODEL: "true"
           AZURE_OPENAI_REASONING_EFFORT: none
+          # Hybrid retrieval, as production runs it. Read-only use of the
+          # index the deploy keeps current.
+          AZURE_OPENAI_EMBEDDING_DEPLOYMENT: embed
+          AZURE_SEARCH_ENDPOINT: ${{ secrets.AZURE_SEARCH_ENDPOINT }}
+          AZURE_SEARCH_API_KEY: ${{ secrets.AZURE_SEARCH_API_KEY }}
           RATE_LIMIT_MAX: "200"
           PORT: "3000"
           HOSTNAME: 127.0.0.1
