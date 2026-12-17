@@ -360,6 +360,14 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       margin of 0.057 and closed all six leaks. What embeddings are still for
       is paraphrase - a question that shares no words with the corpus at all,
       which no amount of weighting on shared words can reach.
+      Measured before building (text-embedding-3-small, 512 dimensions): the
+      vector similarities overlap too. The strongest must-stay-quiet question
+      reaches 0.382 and the weakest correct paraphrase 0.294, so a bar at 0.39
+      keeps every quiet row quiet and recovers only some paraphrases. Built
+      anyway, as the plan's hybrid, with the bar set for silence over recall.
+      Progress: reciprocal rank fusion (`hybrid.ts`, k = 60, shared ranks so
+      lexical ties stay tied) is in; with no qualifying vector hit the lexical
+      ranking passes through unchanged.
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row

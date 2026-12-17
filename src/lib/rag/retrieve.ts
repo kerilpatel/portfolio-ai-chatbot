@@ -1,4 +1,5 @@
 import { type Chunk } from "./chunk.ts";
+import { type VectorHit, fuseRankings } from "./hybrid.ts";
 
 /**
  * Lexical retrieval over the corpus (plan section 3).
@@ -331,12 +332,30 @@ const TIE = 1e-9;
  * others. Preferring breadth only where the scores are equal improves the
  * plural questions and leaves every targeted one untouched.
  */
-export function retrieve(query: string, chunks: Chunk[]): Chunk[] {
+export function retrieve(
+  query: string,
+  chunks: Chunk[],
+  vector: readonly VectorHit[] = [],
+): Chunk[] {
   // Sorted, so everything below the threshold is at the end.
-  const qualifying = scoreChunks(query, chunks).filter(
+  const lexical = scoreChunks(query, chunks).filter(
     (scored) => scored.score >= MIN_SCORE,
   );
+  return selectChunks(fuseRankings(lexical, vector, chunks));
+}
 
+/**
+ * The chunks to send from a ranking that has already been thresholded and
+ * sorted best first: the chunk and character caps, and the breadth tie-break
+ * described on `retrieve`.
+ *
+ * Separate from `retrieve` because the hybrid ranking in `hybrid.ts` ends in
+ * the same place. Its scores are fused ranks rather than coverage fractions,
+ * but the rules for what fits in the prompt, and for which of two equal
+ * candidates goes in, are the same rules - and two copies of them would be
+ * two chances to disagree.
+ */
+export function selectChunks(qualifying: Scored[]): Chunk[] {
   const kept: Chunk[] = [];
   const documents = new Set<string>();
   const considered = new Set<Chunk>();
@@ -368,6 +387,26 @@ export function retrieve(query: string, chunks: Chunk[]): Chunk[] {
 }
 
 /**
+ * Vector hits for the two queries a turn can make: the question alone, and
+ * the question widened with the previous visitor turn. Either may be absent -
+ * vectors are optional, and the widened query only exists after a first turn.
+ */
+export type TurnVectors = { direct?: VectorHit[]; widened?: VectorHit[] };
+
+/** The widened query, built in one place so the route embeds exactly the
+ *  text that lexical scoring is given. */
+export function widenedQuery(message: string, previous: string): string {
+  return `${message} ${previous}`;
+}
+
+/** The previous visitor turn, which is all widening ever reuses. */
+export function previousQuestion(
+  history: readonly { role: "user" | "assistant"; content: string }[],
+): string | undefined {
+  return history.filter((entry) => entry.role === "user").at(-1)?.content;
+}
+
+/**
  * Retrieval for one conversational turn.
  *
  * `retrieve` scores a single query, which is the whole story for the first
@@ -396,8 +435,9 @@ export function retrieveForTurn(
   message: string,
   history: readonly { role: "user" | "assistant"; content: string }[],
   chunks: Chunk[],
+  vectors: TurnVectors = {},
 ): { chunks: Chunk[]; usedHistory: boolean } {
-  const direct = retrieve(message, chunks);
+  const direct = retrieve(message, chunks, vectors.direct);
   const asked = history.filter((entry) => entry.role === "user");
   if (direct.length > 0 || asked.length === 0) {
     return { chunks: direct, usedHistory: false };
@@ -408,7 +448,11 @@ export function retrieveForTurn(
   // score, so it would also drag a topic from three turns ago into a question
   // that has moved on.
   const previous = asked[asked.length - 1].content;
-  const widened = retrieve(`${message} ${previous}`, chunks);
+  const widened = retrieve(
+    widenedQuery(message, previous),
+    chunks,
+    vectors.widened,
+  );
   return { chunks: widened, usedHistory: widened.length > 0 };
 }
 
