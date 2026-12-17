@@ -377,6 +377,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       service (17 documents, ids, hashes and vectors only, no text); it is
       idempotent and recreates the index if the service ever loses it. The
       index's scores convert exactly to the fixture's cosine (2 - 1/score).
+      The query client (`vector.ts`) embeds the question and the widened
+      follow-up query in one call, searches both in parallel under a 1.5 s
+      deadline, drops hits whose hash no longer matches the local chunk, and
+      falls back to lexical on any failure. Live: 300-570 ms a turn.
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row
