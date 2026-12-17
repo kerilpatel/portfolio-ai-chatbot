@@ -152,6 +152,36 @@ export const SPOT_EXPECTATIONS: ReadonlyArray<
 ];
 
 /**
+ * Questions that share no retrievable word with the document that answers
+ * them, and that document.
+ *
+ * Lexical scoring cannot reach any of these - that is the selection rule, and
+ * `retrieve.test.ts` holds it - so they measure the vector half of hybrid
+ * retrieval and nothing else. They are scored as their own number rather
+ * than folded into recall@3, because the vector bar is set for silence on
+ * off-topic questions, not for these, and most of them stay unanswered by
+ * design. The count recovered is the honest figure for what embeddings add on
+ * a corpus this small.
+ */
+export const PARAPHRASE_EXPECTATIONS: ReadonlyArray<
+  readonly [question: string, document: string]
+> = [
+  ["Which universities did you study at?", "education-detail"],
+  ["What do former bosses think of you?", "reference-"],
+  ["Any prizes or trophies?", "achievement-"],
+  ["What credentials have you earned?", "certifications-detail"],
+  ["Have you started any student organisations?", "reference-anjali-acharya"],
+  [
+    "How good are you at writing safe software?",
+    "achievement-secure-code-warrior",
+  ],
+  ["Which languages do you program in, and where?", "skills-detail"],
+  ["Did you ever give a talk?", "achievement-best-presentation"],
+  ["What marks did you graduate with?", "education-detail"],
+  ["Can anyone vouch for you?", "reference-"],
+];
+
+/**
  * The document each follow-up row must reach, and whether reaching it needed
  * the previous turn.
  *
