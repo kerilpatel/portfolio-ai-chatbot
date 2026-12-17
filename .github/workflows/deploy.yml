@@ -72,6 +72,17 @@ jobs:
           '
           cd .next/standalone && zip -qr "$GITHUB_WORKSPACE/app.zip" .
 
+      # Before the code, so the new build finds an index that matches its
+      # corpus from its first request. The old build, still serving for a
+      # minute, sees hashes that no longer match its chunks and drops those
+      # hits - lexical retrieval, not wrong context. Idempotent; on an
+      # unchanged corpus it re-uploads the same 17 vectors.
+      - name: Index corpus vectors
+        env:
+          AZURE_SEARCH_ENDPOINT: ${{ secrets.AZURE_SEARCH_ENDPOINT }}
+          AZURE_SEARCH_API_KEY: ${{ secrets.AZURE_SEARCH_API_KEY }}
+        run: node scripts/index-corpus.mjs
+
       # Federated credential on an app registration whose only role is
       # Website Contributor on this one Web App.
       - uses: azure/login@v2

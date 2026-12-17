@@ -383,7 +383,8 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       falls back to lexical on any failure. Live: 300-570 ms a turn. The
       route runs it on every turn past validation and rate limiting, and the
       request log records `vectorLookup` (ok, off, failed) and any stale
-      hits.
+      hits. The deploy workflow runs the indexer before shipping the code
+      (GitHub secrets AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY).
 - [x] Scoring by coverage instead of by an unnormalised sum. `scoreChunks`
       summed the idf of matched terms, so MIN_SCORE meant something different
       for every question: on-topic scores ran 0.99-8.67, and the weakest row
