@@ -71,6 +71,14 @@ export type RequestLog = {
   /** Vector hits dropped because the index describes a different corpus
    *  than this build ships. Non-zero means the indexer has not run. */
   vectorStaleHits?: number;
+  /** The semantic cache stage, on first turns the exact stage missed:
+   *  `hit` served a stored reply, `miss` went to the model, `failed` was
+   *  treated as a miss. Absent when the stage did not run. */
+  semanticCache?: "hit" | "miss" | "off" | "failed";
+  /** Similarity of the nearest stored question. On a miss it says how far
+   *  under the bar the question fell, which is how to tell, from the logs
+   *  alone, whether the bar is costing real hits. */
+  semanticSimilarity?: number;
   historyMessages?: number;
   promptTokens?: number;
   completionTokens?: number;

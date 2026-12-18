@@ -18,6 +18,7 @@ import { handoffReply } from "@/lib/handoff";
 import { parseHistory } from "@/lib/history";
 import { buildMessages } from "@/lib/messages";
 import {
+  type RequestLog,
   logRequest,
   retrievalFields,
   upstreamFields,
@@ -31,6 +32,7 @@ import {
   identifyClient,
   rateLimitHeaders,
 } from "@/lib/rate-limit";
+import { cacheScope, findSemantic, storeSemantic } from "@/lib/semantic-cache";
 import { budgetExhausted, recordFailedCall, recordSpend } from "@/lib/spend";
 import { SSE_DONE, newStats, streamSSE } from "@/lib/stream";
 import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
@@ -234,7 +236,7 @@ export async function POST(req: NextRequest) {
     CORPUS_CHUNKS,
     lookup.vectors,
   );
-  const retrieval = {
+  const retrieval: Partial<RequestLog> = {
     ...retrievalFields(retrieved, usedHistory),
     vectorLookup: lookup.status,
     ...(lookup.staleHits > 0 ? { vectorStaleHits: lookup.staleHits } : {}),
@@ -279,7 +281,50 @@ export async function POST(req: NextRequest) {
     chunkIds: retrieved.map((chunk) => chunk.id),
   });
 
-  const cached = getCached(key);
+  /**
+   * The semantic stage, for first turns only: a follow-up's answer depends
+   * on the turns before it, which one question vector cannot represent. It
+   * reuses the vector retrieval just computed, so it costs one search, not an
+   * embedding, and runs only when the in-memory exact stage missed.
+   */
+  const scope =
+    history.messages.length === 0 && lookup.queryVector
+      ? cacheScope({
+          promptVersion: SYSTEM_PROMPT_VERSION,
+          deployment: azureEnv.config.deployment,
+          params,
+          chunks: CORPUS_CHUNKS,
+        })
+      : undefined;
+
+  let cached = getCached(key);
+  if (!cached && scope && lookup.queryVector) {
+    const semantic = await findSemantic(lookup.queryVector, scope);
+    // Added to the retrieval fields so every log line from here on - the hit,
+    // or the completion that a miss leads to - says what the stage found.
+    // A miss's similarity is how the bar's cost shows up in the logs.
+    Object.assign(retrieval, {
+      semanticCache: semantic.status,
+      ...("similarity" in semantic && semantic.similarity !== undefined
+        ? { semanticSimilarity: Number(semantic.similarity.toFixed(3)) }
+        : {}),
+    });
+    if (semantic.status === "hit") {
+      cached = semantic.reply;
+      // Repeats of this exact question are then served from memory.
+      putCached(key, cached);
+    }
+  }
+
+  /** Both stages store the same replies under the same rules. The semantic
+   *  store is not awaited: the visitor already has their answer. */
+  const remember = (text: string) => {
+    putCached(key, text);
+    if (scope && lookup.queryVector) {
+      void storeSemantic(key, lookup.queryVector, scope, text);
+    }
+  };
+
   if (cached) {
     logRequest(client, {
       outcome: "ok",
@@ -475,7 +520,7 @@ export async function POST(req: NextRequest) {
               !stats.ungrounded?.length &&
               cacheable(stats.finishReason)
             ) {
-              putCached(key, stats.text);
+              remember(stats.text);
             }
 
             if (stats.ungrounded?.length) {
@@ -609,7 +654,7 @@ export async function POST(req: NextRequest) {
     // Stored only now: past the filter check, past the empty check and past
     // the grounding check. Every one of those is a reply that must not be
     // served again, and two of them look like successes from here.
-    if (cacheable(finishReason)) putCached(key, answer);
+    if (cacheable(finishReason)) remember(answer);
 
     logCompletion("ok", 200);
     return reply({ reply: answer }, 200);
