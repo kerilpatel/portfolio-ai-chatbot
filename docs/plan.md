@@ -245,6 +245,10 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       deployment, settings and the whole corpus rather than the retrieved
       chunks - measured, keying on chunks cuts hits at the bar from 11 of 28
       to 3, since rewording usually moves retrieval.
+      Bar set at 0.86 by `npm run eval:cache` (in CI): the strongest pair
+      that must not share a reply is "backend" against "frontend"
+      experience at 0.832, so headroom is 0.028 (gated at 0.02), and 11 of
+      28 rewordings clear it (gated).
 - [x] CI on every push/PR: lint, typecheck, test, build, smoke (no secrets
       needed). The smoke script boots the app and asserts every documented
       status code, replacing a month of running those checks by hand.

@@ -56,6 +56,11 @@ jobs:
       # document reaches the prompt needs no model and can.
       - run: npm run eval:retrieval
 
+      # The semantic cache bar against pairs that must and must not share a
+      # reply, from the committed embeddings - a corpus or dataset change that
+      # brings two different questions within the bar fails here.
+      - run: npm run eval:cache
+
       # No secrets needed: the Azure client is constructed per request, so a
       # build never touches the credentials.
       - run: npm run build
