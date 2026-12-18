@@ -236,6 +236,8 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       `CACHE_TTL_SECONDS`, with the reasoning recorded under the cache item
       below: the key does the invalidation, so TTL only covers what the key
       cannot see. The threshold still needs embeddings to measure against.
+      Progress: 28 same-question and 20 different-answer pairs are in
+      `eval/expectations.ts`, with their vectors in the fixture.
 - [x] CI on every push/PR: lint, typecheck, test, build, smoke (no secrets
       needed). The smoke script boots the app and asserts every documented
       status code, replacing a month of running those checks by hand.

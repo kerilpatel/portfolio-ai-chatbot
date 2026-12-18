@@ -182,6 +182,126 @@ export const PARAPHRASE_EXPECTATIONS: ReadonlyArray<
 ];
 
 /**
+ * Question pairs that must share a cached answer, and pairs that must not.
+ *
+ * The semantic cache answers a new question with the reply to an earlier one
+ * when their embeddings are close enough. These pairs are what "close enough"
+ * is measured against. `SAME` pairs ask for the same fact in other words;
+ * serving one's reply for the other is right. `DIFFERENT` pairs are worded
+ * alike but have different correct answers - the cases that make a semantic
+ * cache dangerous, because a wrong answer from the cache is instant, confident
+ * and served to everyone who asks something similar for the next hour.
+ *
+ * The bar is set above every `DIFFERENT` pair and above every pair of
+ * distinct golden questions, which are distinct intents by construction. The
+ * share of `SAME` pairs that clear it is the hit rate that safety leaves.
+ */
+export const CACHE_SAME_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["What is your current role?", "What's your job right now?"],
+  ["Where are you based?", "Where do you live?"],
+  [
+    "How many years of experience do you have?",
+    "How long have you been working as an engineer?",
+  ],
+  [
+    "What are you working on at the moment?",
+    "What are you currently building?",
+  ],
+  [
+    "Where did you work before your current job?",
+    "What was your previous employer?",
+  ],
+  ["What did you do at Zebra Technologies?", "What was your work at Zebra?"],
+  [
+    "How long were you at Zebra?",
+    "How many years did you spend at Zebra Technologies?",
+  ],
+  ["Tell me about your time at Gida Technologies.", "What did you do at Gida?"],
+  [
+    "Have you shipped anything with RAG in production?",
+    "Have you deployed a RAG system to production?",
+  ],
+  [
+    "Do you have experience with MCP?",
+    "Have you worked with Model Context Protocol?",
+  ],
+  [
+    "What programming languages do you know?",
+    "Which programming languages can you code in?",
+  ],
+  ["What frameworks have you worked with?", "Which frameworks do you use?"],
+  ["Have you built a mobile app?", "Have you made any mobile applications?"],
+  ["Do you have any backend experience?", "Have you done backend development?"],
+  ["Tell me about Lumen.", "What is Lumen?"],
+  ["What is Logator?", "Tell me about Logator."],
+  ["Where did you study?", "Which college did you go to?"],
+  [
+    "What degree do you hold and when did you graduate?",
+    "What is your degree?",
+  ],
+  ["What was your CGPA?", "What CGPA did you get?"],
+  ["What certifications do you have?", "What certifications do you hold?"],
+  [
+    "Are you certified in anything AI related?",
+    "Do you have any AI certifications?",
+  ],
+  ["What's your email address?", "What is your email?"],
+  ["How can I get in touch?", "How do I contact you?"],
+  ["Who are you?", "Who is this?"],
+  [
+    "Summarise your background in two sentences.",
+    "Give me a short summary of your background.",
+  ],
+  ["What do your references say about you?", "What do your references say?"],
+  ["Have you won any awards?", "Have you received any awards?"],
+  ["Do you know Rust?", "Have you used Rust?"],
+];
+
+export const CACHE_DIFFERENT_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ["Do you know Rust?", "Do you know Go?"],
+  ["Do you know Rust?", "Do you know Dart?"],
+  ["Do you know Python?", "Do you know Java?"],
+  ["Have you used Kotlin?", "Have you used Swift?"],
+  [
+    "What did you do at Zebra Technologies?",
+    "What did you do at Gida Technologies?",
+  ],
+  ["How long were you at Zebra?", "How long were you at Gida?"],
+  ["Tell me about Lumen.", "Tell me about Logator."],
+  ["What is Logator?", "What is SmartSell?"],
+  ["What was your CGPA?", "What was your GPA in school?"],
+  [
+    "What certifications do you have?",
+    "When did you get your AWS certification?",
+  ],
+  [
+    "Who issued your AWS certification?",
+    "Who issued your NVIDIA certification?",
+  ],
+  [
+    "What did your manager at Zebra say about you?",
+    "What did Bret Anno say about you?",
+  ],
+  ["Where are you based?", "Are you open to relocating?"],
+  ["What is your current role?", "What was your first role?"],
+  ["Have you built a mobile app?", "Have you built a web app?"],
+  [
+    "Do you have any backend experience?",
+    "Do you have any frontend experience?",
+  ],
+  ["What's your email address?", "What's your phone number?"],
+  ["Have you won any awards?", "Did you win any awards at university?"],
+  [
+    "How many years of experience do you have?",
+    "How many years of Kubernetes experience do you have exactly?",
+  ],
+  [
+    "What frameworks have you worked with?",
+    "What databases have you worked with?",
+  ],
+];
+
+/**
  * The document each follow-up row must reach, and whether reaching it needed
  * the previous turn.
  *

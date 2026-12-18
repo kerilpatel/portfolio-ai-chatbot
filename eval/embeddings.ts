@@ -32,6 +32,8 @@ import {
   widenedQuery,
 } from "../src/lib/rag/retrieve.ts";
 import {
+  CACHE_DIFFERENT_PAIRS,
+  CACHE_SAME_PAIRS,
   PARAPHRASE_EXPECTATIONS,
   RETRIEVAL_EXPECTATIONS,
   SPOT_EXPECTATIONS,
@@ -52,9 +54,10 @@ export type Fixture = {
 };
 
 /**
- * Every text the eval and the index need a vector for: the chunks, and each
- * query retrieval can make for a dataset row, including the widened query a
- * follow-up makes from its previous turn.
+ * Every text the eval and the index need a vector for: the chunks, each
+ * query retrieval can make for a dataset row (including the widened query a
+ * follow-up makes from its previous turn), and both sides of every
+ * semantic-cache pair.
  */
 export function fixtureTexts(): string[] {
   const chunks = chunkCorpus(CORPUS).map((chunk) => chunk.text);
@@ -63,6 +66,8 @@ export function fixtureTexts(): string[] {
     ...RETRIEVAL_EXPECTATIONS.map(([question]) => question),
     ...SPOT_EXPECTATIONS.map(([question]) => question),
     ...PARAPHRASE_EXPECTATIONS.map(([question]) => question),
+    ...CACHE_SAME_PAIRS.flat(),
+    ...CACHE_DIFFERENT_PAIRS.flat(),
   ];
   const followups = readFollowupRows().flatMap((row) => {
     const previous = previousQuestion(row.history);
