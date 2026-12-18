@@ -146,6 +146,7 @@ describe("lookupTurnVectors", () => {
     );
     assert.ok(Math.abs(result.vectors.direct![0].similarity - 0.4) < 1e-12);
     assert.equal(result.vectors.widened, undefined);
+    assert.deepEqual(result.queryVector, [0.1, 0.2]);
   });
 
   it("embeds the widened query in the same call when there is history", async () => {

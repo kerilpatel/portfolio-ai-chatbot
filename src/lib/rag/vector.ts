@@ -157,6 +157,9 @@ export async function lookupTurnVectors(
   vectors: TurnVectors;
   status: VectorStatus;
   staleHits: number;
+  /** The question's own embedding, when the lookup got that far. The
+   *  semantic cache searches with it, so a first turn is embedded once. */
+  queryVector?: number[];
 }> {
   if (!settings) return { vectors: {}, status: "off", staleHits: 0 };
 
@@ -225,6 +228,7 @@ export async function lookupTurnVectors(
       vectors: { direct: hits[0], ...(previous ? { widened: hits[1] } : {}) },
       status: "ok",
       staleHits,
+      queryVector: vectors[0],
     };
   } catch (error) {
     const reason =
