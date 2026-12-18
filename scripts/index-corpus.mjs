@@ -1,5 +1,6 @@
 /**
- * Brings the search index in line with this build's corpus.
+ * Brings the search indexes in line with this build: the corpus vectors,
+ * and the semantic cache's index.
  *
  * Idempotent, so the deploy workflow runs it on every deploy: it creates or
  * updates the index definition, uploads a vector for every current chunk, and
@@ -25,6 +26,12 @@ import {
   documentKey,
   indexDefinition,
 } from "../src/lib/rag/vector-index.ts";
+import {
+  DEFAULT_CACHE_INDEX_NAME,
+  cacheIndexDefinition,
+  purgeExpired,
+  semanticCacheSettings,
+} from "../src/lib/semantic-cache.ts";
 
 const endpoint = process.env.AZURE_SEARCH_ENDPOINT?.replace(/\/+$/, "");
 const key = process.env.AZURE_SEARCH_API_KEY;
@@ -88,3 +95,12 @@ if (stale.length > 0) {
 console.log(
   `${name}: ${documents.length} chunks uploaded, ${stale.length} stale removed.`,
 );
+
+// The semantic cache's index: created if missing, so a recreated search
+// service gets both back from one deploy, and swept of expired replies -
+// the one sweep that runs even when no visitor has come by in a while.
+const cacheName =
+  process.env.AZURE_SEARCH_CACHE_INDEX_NAME || DEFAULT_CACHE_INDEX_NAME;
+await call("PUT", `/indexes/${cacheName}`, cacheIndexDefinition(cacheName));
+const purged = await purgeExpired({ settings: semanticCacheSettings() });
+console.log(`${cacheName}: ready, ${purged} expired replies deleted.`);
