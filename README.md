@@ -334,13 +334,23 @@ your current role?" with a model call every time is the clearest waste in the
 service. A repeated question is served from memory instead, and the log line
 carries `cacheHit: true` with no token fields - nothing was spent.
 
-This is the exact-match stage, **not** the semantic cache plan section 4
-describes. That one needs an embedding deployment, and it differs in exactly
-one respect: how a question finds its entry. Everything else - what makes a
-key, when an entry must not be reused, when a reply must not be stored at all
+That is the exact-match stage, in memory. Behind it sits a **semantic
+stage** (`src/lib/semantic-cache.ts`) for a first question worded differently
+from an earlier one: it searches the `portfolio-cache` index on AI Search with
+the embedding retrieval already computed, and serves the stored reply when the
+two questions reach a cosine similarity of **0.86**. That bar is measured, by
+`npm run eval:cache` in CI: the closest pair of questions whose answers differ
+("backend" against "frontend" experience) reaches 0.832, and 11 of 28
+same-question rewordings clear it. An entry holds the reply, the question's
+vector (never its text), a scope hash of the prompt, deployment, settings and
+corpus, and when it was stored; expired entries are never served and are
+swept by later requests and by each deploy. Follow-ups use only the exact
+stage, because their answer depends on the turns before them. Logs carry
+`semanticCache` and `semanticSimilarity`.
 
-- is identical, and is the part that is actually difficult. A cache that
-  returns the wrong answer quickly is worse than no cache.
+What decides whether a reply may be stored, and what makes a key, is the same
+for both stages, and is the part that is actually difficult. A cache that
+returns the wrong answer quickly is worse than no cache.
 
 **What makes a key.** Everything that can change a correct answer, hashed
 together: the normalised question, `SYSTEM_PROMPT_VERSION`, the deployment
@@ -463,6 +473,6 @@ conversation across turns and scores coverage rather than raw term weight, reach
 rate limiting, multi-turn history, optional streaming and structured request
 logging that names the chunks each answer was built from. Retrieval is
 hybrid: vector hits from AI Search are fused into the lexical ranking, and the
-service falls back to lexical alone whenever the lookup is off or fails. No
-semantic cache yet. See
+service falls back to lexical alone whenever the lookup is off or fails.
+Reworded first questions can be answered from a semantic cache. See
 [docs/plan.md](docs/plan.md#9-open-questions--next-steps).

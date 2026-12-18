@@ -232,7 +232,7 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       or a Static Web App taking traffic directly, 2 behind Front Door. Too
       high and a caller can spoof their identity again. Set to 1 on the App
       Service, which takes traffic directly.
-- [ ] Set the semantic cache similarity threshold. TTL is settled - an hour,
+- [x] Set the semantic cache similarity threshold. TTL is settled - an hour,
       `CACHE_TTL_SECONDS`, with the reasoning recorded under the cache item
       below: the key does the invalidation, so TTL only covers what the key
       cannot see. The threshold still needs embeddings to measure against.
@@ -252,7 +252,11 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       in-memory exact stage misses on a first turn, reusing the vector
       retrieval computed; a hit is also copied into the exact stage, and
       every stored reply goes to both. Logged as `semanticCache` and
-      `semanticSimilarity`.
+      `semanticSimilarity`. Verified live on 18 Dec: "What certifications
+      do you hold?" after "...do you have?" was served from the semantic
+      stage at 0.936 in 363 ms with no tokens spent; "Do you have any
+      frontend experience?" after the backend question missed at 0.832 and
+      got its own answer.
 - [x] CI on every push/PR: lint, typecheck, test, build, smoke (no secrets
       needed). The smoke script boots the app and asserts every documented
       status code, replacing a month of running those checks by hand.
