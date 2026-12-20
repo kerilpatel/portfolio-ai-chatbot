@@ -80,4 +80,28 @@ describe("content consistency", () => {
       );
     }
   });
+
+  // The one place about-me quotes the corpus. A quote that drifts from its
+  // document, or names the wrong person, is an invented reference served on
+  // every call - the worst kind of fabrication for a portfolio.
+  it("quotes every referee verbatim from their own reference", () => {
+    const section = ABOUT_ME.split("# References")[1]?.split("\n# ")[0] ?? "";
+    const lines = section.trim().split("\n").filter(Boolean);
+    const references = CORPUS.filter((d) => d.id.startsWith("reference-"));
+    assert.equal(lines.length, references.length, "one line per referee");
+
+    for (const line of lines) {
+      const match = line.match(/^(.+?): "(.+)"$/);
+      assert.ok(match, `not "Name, role: \"quote\"": ${line}`);
+      const [, who, quote] = match;
+      const name = who.split(",")[0];
+      const document = references.find((d) => d.title.includes(name));
+      assert.ok(document, `no reference from ${name}`);
+      assert.ok(
+        document.title.includes(who),
+        `${name}'s role differs from the corpus title`,
+      );
+      assert.ok(document.text.includes(quote), `${name} never said: ${quote}`);
+    }
+  });
 });

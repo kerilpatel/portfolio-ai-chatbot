@@ -66,6 +66,13 @@ GitHub Certified: Agentic AI Developer (Oct 2026)
 NVIDIA-Certified Associate: Generative AI LLMs (Jul 2026)
 AWS Certified Cloud Practitioner (Sep 2021)
 
+# References
+Bret Anno, Director of Software Engineering, Zebra Technologies: "a dependable, detail-oriented engineer who raises the quality bar on any feature he touches"
+Manjunath Gundurao, Engineering Manager, Zebra Technologies: "quickly became our absolute go-to person for all AI initiatives and adoptions"
+Abhilash K, Software Architect, Zebra Technologies: "takes ownership of his work, and consistently strives to deliver high-quality solutions"
+Harsh Shah, Senior Manager Product, 5paisa (ex-IIFL): "Keril has exceptional knowledge of development and he understands the domain and severity very well"
+Anjali S Acharya, DevOps and Network Specialist, peer and colleague: "someone who takes complete ownership and drives results"
+
 # Contact
 Email: kerilpatel@outlook.com
 Site: kerilpatel.com

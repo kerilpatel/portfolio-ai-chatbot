@@ -8,6 +8,14 @@
  * it, it is not here, and the prompt tells the model to say it does not know
  * rather than fill the gap.
  *
+ * References are the one exception to the site rule: each referee's name,
+ * role and one line quoted verbatim from their document in the corpus (a test
+ * holds every quote to it). A broad "what do your references say?" retrieves
+ * the first half of three references, and the strongest line - "go-to person
+ * for all AI initiatives" - sits in the second half of one, so the eval found
+ * the bot unable to say it. One line each is always there; the full texts are
+ * still retrieved on demand.
+ *
  * Keep it compact: this block is billed on every uncached call. Editing it
  * moves SYSTEM_PROMPT_VERSION and invalidates any prompt cache, by design.
  */
@@ -75,6 +83,13 @@ Kendriya Vidyalaya No. 2, Kribhco, Surat (CBSE), 2007-2019. 10th: 9.4 CGPA.
 GitHub Certified: Agentic AI Developer (Oct 2026)
 NVIDIA-Certified Associate: Generative AI LLMs (Jul 2026)
 AWS Certified Cloud Practitioner (Sep 2021)
+
+# References
+Bret Anno, Director of Software Engineering, Zebra Technologies: "a dependable, detail-oriented engineer who raises the quality bar on any feature he touches"
+Manjunath Gundurao, Engineering Manager, Zebra Technologies: "quickly became our absolute go-to person for all AI initiatives and adoptions"
+Abhilash K, Software Architect, Zebra Technologies: "takes ownership of his work, and consistently strives to deliver high-quality solutions"
+Harsh Shah, Senior Manager Product, 5paisa (ex-IIFL): "Keril has exceptional knowledge of development and he understands the domain and severity very well"
+Anjali S Acharya, DevOps and Network Specialist, peer and colleague: "someone who takes complete ownership and drives results"
 
 # Contact
 Email: kerilpatel@outlook.com
