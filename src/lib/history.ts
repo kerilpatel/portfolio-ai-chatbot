@@ -29,7 +29,17 @@ export type HistoryMessage = {
 };
 
 export type ParseResult =
-  { ok: true; messages: HistoryMessage[] } | { ok: false; error: string };
+  | {
+      ok: true;
+      /** The window the model sees - see `trim`. */
+      messages: HistoryMessage[];
+      /** Everything the client sent, validated but untrimmed. Only for
+       *  counting the conversation's questions (`question-cap.ts`): the
+       *  trimmed window holds three exchanges and could never count past
+       *  three. */
+      all: HistoryMessage[];
+    }
+  | { ok: false; error: string };
 
 function isHistoryMessage(value: unknown): value is HistoryMessage {
   if (typeof value !== "object" || value === null) return false;
@@ -63,7 +73,9 @@ function trim(messages: HistoryMessage[]): HistoryMessage[] {
 }
 
 export function parseHistory(raw: unknown): ParseResult {
-  if (raw === undefined || raw === null) return { ok: true, messages: [] };
+  if (raw === undefined || raw === null) {
+    return { ok: true, messages: [], all: [] };
+  }
 
   if (!Array.isArray(raw)) {
     return { ok: false, error: "`history` must be an array" };
@@ -85,5 +97,5 @@ export function parseHistory(raw: unknown): ParseResult {
     };
   }
 
-  return { ok: true, messages: trim(raw) };
+  return { ok: true, messages: trim(raw), all: raw };
 }

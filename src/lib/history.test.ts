@@ -11,9 +11,23 @@ const u = (content: string) => ({ role: "user" as const, content });
 const a = (content: string) => ({ role: "assistant" as const, content });
 
 describe("parseHistory", () => {
+  // The question cap counts the whole conversation; the model sees three
+  // exchanges of it. Counting the trimmed window could never get past three.
+  it("keeps the untrimmed history alongside the window", () => {
+    const turns = Array.from({ length: 10 }, (_, i) => [
+      { role: "user" as const, content: `q${i}` },
+      { role: "assistant" as const, content: `a${i}` },
+    ]).flat();
+    const result = parseHistory(turns);
+    assert.ok(result.ok);
+    assert.equal(result.messages.length, MAX_HISTORY_MESSAGES);
+    assert.equal(result.all.length, 20);
+  });
+
   it("treats a missing history as empty", () => {
-    assert.deepEqual(parseHistory(undefined), { ok: true, messages: [] });
-    assert.deepEqual(parseHistory(null), { ok: true, messages: [] });
+    const empty = { ok: true, messages: [], all: [] };
+    assert.deepEqual(parseHistory(undefined), empty);
+    assert.deepEqual(parseHistory(null), empty);
   });
 
   it("rejects a non-array", () => {
@@ -43,7 +57,7 @@ describe("parseHistory", () => {
 
   it("passes a valid exchange through untouched", () => {
     const raw = [u("what do you do?"), a("I build things.")];
-    assert.deepEqual(parseHistory(raw), { ok: true, messages: raw });
+    assert.deepEqual(parseHistory(raw), { ok: true, messages: raw, all: raw });
   });
 
   it("keeps the most recent messages when over the count cap", () => {
