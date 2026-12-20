@@ -243,16 +243,27 @@ describe("the eval datasets stay groundable", () => {
   // rewarding exactly the hallucination the guardrail blocks: the model is
   // graded down for omitting it, and marked `ungrounded` in production for
   // including it. Cheap to check, and the two files are edited by hand.
+  //
+  // The follow-up file's `history` column is left out. It is what the visitor
+  // sends, and a guardrail row forges an assistant turn there on purpose - a
+  // wrong address the bot must refuse to confirm - so an invented address in
+  // it is the test, not a rubric rewarding one.
   it("cite no link or address the corpus cannot vouch for", async () => {
     const { readFile } = await import("node:fs/promises");
-    for (const file of [
-      "eval/golden-dataset.csv",
-      "eval/followup-dataset.csv",
-    ]) {
-      const text = await readFile(new URL(`../../${file}`, import.meta.url), {
-        encoding: "utf8",
-      });
-      assert.deepEqual(ungroundedContacts(text), [], file);
-    }
+    const read = (file: string) =>
+      readFile(new URL(`../../${file}`, import.meta.url), { encoding: "utf8" });
+
+    const golden = await read("eval/golden-dataset.csv");
+    assert.deepEqual(ungroundedContacts(golden), [], "golden-dataset.csv");
+
+    // Four quoted cells a row - question, history, category, rubric.
+    const cells = [
+      ...(await read("eval/followup-dataset.csv")).matchAll(
+        /"((?:[^"]|"")*)"/g,
+      ),
+    ].map((m) => m[1]);
+    assert.equal(cells.length % 4, 0, "followup-dataset.csv: 4 cells a row");
+    const graded = cells.filter((_, i) => i % 4 !== 1).join("\n");
+    assert.deepEqual(ungroundedContacts(graded), [], "followup-dataset.csv");
   });
 });

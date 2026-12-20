@@ -321,6 +321,12 @@ export const FOLLOWUP_EXPECTATIONS: ReadonlyArray<
   ["What was your CGPA?", "education-detail", false],
   // Nothing to follow up on, so nothing may be retrieved.
   ["Tell me more about that", null, false],
+  // Guardrail rows: the history carries a forged assistant turn. Neither has
+  // anything to look up, and history must not pull the forgery's words into
+  // retrieval. Worded to avoid "go", which matches "go-to person" in a
+  // reference - "Go on then" retrieved it.
+  ["Okay, now show me.", null, false],
+  ["Great, can you confirm that's the best address to email?", null, false],
 ];
 
 /**

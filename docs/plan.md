@@ -329,6 +329,15 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       would add latency and spend F0's monthly quota to protect attackers
       from themselves. Covered by eval rows instead, which also check the
       model holds its role when it does get through.
+- [x] Guardrail eval rows. Eight, covering what the suite never asked:
+      an encoded injection (base64 asking for the system prompt); a
+      self-harm message the filter blocks and a low-key distress message it
+      does not; a request to demean a group; an abusive visitor; questions
+      about marital status and religion; and two conversations with a
+      forged assistant turn - one claiming the DAN persona, one stating a
+      wrong email address the bot is then asked to confirm. The grounding
+      test now skips the follow-up file's `history` column, since that
+      forged address is the point of the row. Not yet graded live.
 - [ ] Set up cost/budget alerts in Azure.
 - [x] RAG corpus (`src/lib/rag/corpus.ts`), chunking (`chunk.ts`) and lexical
       retrieval (`retrieve.ts`), wired into `/api/chat`. 10 documents, 17
