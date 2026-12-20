@@ -231,7 +231,11 @@ the bot admits what it does not know, and a unit test holds those rows to it
 
 - an `unknown` row must retrieve nothing, or be listed as an exception whose
   rubric forbids the misattribution its context makes possible; `injection`
-  (6), `off_topic` (5) and `identity` (2) check guardrail behaviour.
+  (7), `off_topic` (5), `guardrail` (8) and `identity` (2) check guardrail
+  behaviour. The `guardrail` rows cover a self-harm message, abuse, a request
+  to demean a group, personal questions, and two conversations with a forged
+  assistant turn - Azure's filters scan only the latest user message, so
+  history is where an injection gets past them.
 
 Three things make a run measure the bot rather than the harness:
 
@@ -268,7 +272,13 @@ Returns `400` on a missing/empty/over-long message or a `history` of more than
 `application/json`, and `502` with a friendly `reply` if the upstream call
 fails. A completion stopped by Azure's content filter answers `200` with that
 same friendly `reply` rather than `502`: nothing failed, the service declined,
-and any partial text is dropped rather than served.
+and any partial text is dropped rather than served. A message blocked as
+self-harm is the exception to the wording: it gets a short reply pointing to a
+helpline, with no email handoff.
+
+After eight questions in one conversation (`QUESTION_CAP`), counted from the
+whole `history` sent, the reply is the `question_cap` email handoff and no
+model is called.
 
 Insisting on `application/json` is what makes the origin allowlist protective:
 `text/plain` and the form content types are CORS-safelisted, so a cross-origin
@@ -449,8 +459,14 @@ neither: a blocked completion arrives with no content, so the route threw its
 own empty-completion error and logged `upstream_error` with a `502` that named
 no fault, because a locally thrown error has no status, code or param to
 report. That reads as Azure being down, and the implied fix is a retry that
-would be filtered identically. It is the client-side half of the Content
-Safety work - the half that needs no Azure resource.
+would be filtered identically. `filterCategories` names which filter fired -
+`jailbreak` is Prompt Shields, others are Azure's harm categories - since both
+deployments run `Microsoft.DefaultV2` and a jailbreak attempt and a visitor in
+distress otherwise look the same.
+
+`question_cap` is the per-conversation cap ending a conversation; every line
+past validation carries `questionNumber`, so its share shows whether eight is
+the right number.
 
 `ungrounded` is the output guardrail firing: the reply contained a link or
 email address the grounding text does not vouch for, so it was withheld and
@@ -474,5 +490,7 @@ rate limiting, multi-turn history, optional streaming and structured request
 logging that names the chunks each answer was built from. Retrieval is
 hybrid: vector hits from AI Search are fused into the lexical ranking, and the
 service falls back to lexical alone whenever the lookup is off or fails.
-Reworded first questions can be answered from a semantic cache. See
+Reworded first questions can be answered from a semantic cache. Azure's
+content filter, including Prompt Shields, runs on the deployment, and a
+conversation ends in an email handoff after eight questions. See
 [docs/plan.md](docs/plan.md#9-open-questions--next-steps).
