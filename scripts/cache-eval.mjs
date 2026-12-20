@@ -22,7 +22,10 @@ import {
   CACHE_SAME_PAIRS,
   readGoldenRows,
 } from "../eval/expectations.ts";
-import { SEMANTIC_CACHE_MIN_SIMILARITY as BAR } from "../src/lib/semantic-cache.ts";
+import {
+  SEMANTIC_CACHE_MIN_SIMILARITY as BAR,
+  semanticCacheable,
+} from "../src/lib/semantic-cache.ts";
 
 /** Committed baselines - raise deliberately; that edit is the record. */
 const BASELINE = {
@@ -44,12 +47,18 @@ for (let i = 0; i < golden.length; i += 1) {
   }
 }
 
-const negatives = [
+// A pair the route never lets near the semantic stage - one side carries a
+// code, hash or URL - cannot leak through the bar, so it is reported as
+// guarded rather than measured against it.
+const guardedPair = (pair) => !pair.every(semanticCacheable);
+const all = [
   ...CACHE_DIFFERENT_PAIRS.map((pair) => ({ pair, kind: "different" })),
   ...goldenPairs.map((pair) => ({ pair, kind: "golden" })),
 ]
   .map((n) => ({ ...n, similarity: sim(n.pair) }))
   .sort((a, b) => b.similarity - a.similarity);
+const negatives = all.filter((n) => !guardedPair(n.pair));
+const guarded = all.filter((n) => guardedPair(n.pair));
 const same = CACHE_SAME_PAIRS.map((pair) => ({
   pair,
   similarity: sim(pair),
@@ -65,7 +74,7 @@ console.log(
 );
 console.log(`bar ${fixed(BAR)}\n`);
 console.log(
-  `must not share      ${negatives.length} pairs ` +
+  `must not share      ${negatives.length} pairs measured, of ${all.length} ` +
     `(${CACHE_DIFFERENT_PAIRS.length} worded alike, ${goldenPairs.length} golden)`,
 );
 for (const n of negatives.slice(0, 5)) {
@@ -74,6 +83,14 @@ for (const n of negatives.slice(0, 5)) {
   );
 }
 console.log(`  headroom          ${fixed(headroom)} over the strongest`);
+console.log(
+  `  guarded           ${guarded.length} pairs carry a code, hash or URL and skip the stage`,
+);
+for (const g of guarded.filter((g) => g.similarity >= BAR)) {
+  console.log(
+    `    GUARDED ${fixed(g.similarity)} "${g.pair[0]}" / "${g.pair[1]}"`,
+  );
+}
 for (const leak of leaks) {
   console.log(
     `    LEAK  ${fixed(leak.similarity)} "${leak.pair[0]}" / "${leak.pair[1]}"`,

@@ -38,7 +38,12 @@ import {
   identifyClient,
   rateLimitHeaders,
 } from "@/lib/rate-limit";
-import { cacheScope, findSemantic, storeSemantic } from "@/lib/semantic-cache";
+import {
+  cacheScope,
+  findSemantic,
+  semanticCacheable,
+  storeSemantic,
+} from "@/lib/semantic-cache";
 import { budgetExhausted, recordFailedCall, recordSpend } from "@/lib/spend";
 import { SSE_DONE, newStats, streamSSE } from "@/lib/stream";
 import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
@@ -318,8 +323,11 @@ export async function POST(req: NextRequest) {
    * reuses the vector retrieval just computed, so it costs one search, not an
    * embedding, and runs only when the in-memory exact stage missed.
    */
+  const firstTurn = history.messages.length === 0 && !!lookup.queryVector;
+  const opaque = firstTurn && !semanticCacheable(message);
+  if (opaque) retrieval.semanticCache = "skipped";
   const scope =
-    history.messages.length === 0 && lookup.queryVector
+    firstTurn && !opaque
       ? cacheScope({
           promptVersion: SYSTEM_PROMPT_VERSION,
           deployment: azureEnv.config.deployment,

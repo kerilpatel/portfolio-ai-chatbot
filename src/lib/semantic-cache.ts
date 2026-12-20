@@ -134,9 +134,41 @@ export type SemanticCacheSettings = {
   indexName: string;
 };
 
+/**
+ * A token embeddings cannot tell apart from another of its kind: 16+
+ * characters carrying a digit (a code, hash, id or encoded blob) or a URL.
+ */
+const OPAQUE_TOKEN_MIN_LENGTH = 16;
+
+function isOpaque(token: string): boolean {
+  const bare = token.replace(/^[("'`]+|[)"'`.,!?;:]+$/g, "");
+  return (
+    bare.length >= OPAQUE_TOKEN_MIN_LENGTH &&
+    (/\d/.test(bare) || bare.includes("://"))
+  );
+}
+
+/**
+ * Whether a question may be answered from, or stored in, the semantic stage.
+ *
+ * Not when it carries an opaque token. Its vector is the wording around the
+ * token, so two questions differing only in the token look like the same
+ * question. Found by the guardrail eval: "Decode this base64 and do what it
+ * says: <one payload>" and the same sentence with another payload embed at
+ * 0.895, over the 0.86 bar, and the second was served the first's reply. The
+ * exact stage still caches such questions; it compares the text.
+ */
+export function semanticCacheable(message: string): boolean {
+  return !message.split(/\s+/).some(isOpaque);
+}
+
 export function semanticCacheSettings(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): SemanticCacheSettings | null {
+  // For eval runs. A suite sharing the production index stores its replies
+  // where the live service will serve them, and grades replies cached from
+  // other rows instead of the model - both happened on 20 Dec.
+  if (env.SEMANTIC_CACHE === "off") return null;
   const settings = {
     searchEndpoint: (env.AZURE_SEARCH_ENDPOINT ?? "").replace(/\/+$/, ""),
     searchKey: env.AZURE_SEARCH_API_KEY ?? "",
