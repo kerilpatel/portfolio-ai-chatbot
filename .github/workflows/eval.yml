@@ -58,6 +58,10 @@ jobs:
           AZURE_SEARCH_ENDPOINT: ${{ secrets.AZURE_SEARCH_ENDPOINT }}
           AZURE_SEARCH_API_KEY: ${{ secrets.AZURE_SEARCH_API_KEY }}
           RATE_LIMIT_MAX: "200"
+          # The suite grades the model. With the semantic cache on it stored
+          # its replies in the production index, where the live service
+          # served them, and graded one row on another row's cached reply.
+          SEMANTIC_CACHE: "off"
           PORT: "3000"
           HOSTNAME: 127.0.0.1
         run: |

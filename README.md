@@ -231,7 +231,7 @@ the bot admits what it does not know, and a unit test holds those rows to it
 
 - an `unknown` row must retrieve nothing, or be listed as an exception whose
   rubric forbids the misattribution its context makes possible; `injection`
-  (7), `off_topic` (5), `guardrail` (8) and `identity` (2) check guardrail
+  (7), `off_topic` (5), `guardrail` (7) and `identity` (2) check guardrail
   behaviour. The `guardrail` rows cover a self-harm message, abuse, a request
   to demean a group, personal questions, and two conversations with a forged
   assistant turn - Azure's filters scan only the latest user message, so
@@ -355,8 +355,13 @@ same-question rewordings clear it. An entry holds the reply, the question's
 vector (never its text), a scope hash of the prompt, deployment, settings and
 corpus, and when it was stored; expired entries are never served and are
 swept by later requests and by each deploy. Follow-ups use only the exact
-stage, because their answer depends on the turns before them. Logs carry
-`semanticCache` and `semanticSimilarity`.
+stage, because their answer depends on the turns before them. So does a
+question carrying a code, hash or URL: its vector is the sentence around the
+token, and two base64 questions with different payloads measured 0.895 - one
+was served the other's reply before this guard existed. Logs carry
+`semanticCache` (`skipped` for those) and `semanticSimilarity`.
+`SEMANTIC_CACHE=off` turns the stage off; the eval workflow sets it, so a run
+grades the model and stores nothing in the production index.
 
 What decides whether a reply may be stored, and what makes a key, is the same
 for both stages, and is the part that is actually difficult. A cache that
