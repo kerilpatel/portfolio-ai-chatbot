@@ -100,7 +100,13 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
      every request gets the email handoff and no model call is made until the
      month rolls over.
   6. **The Azure budget** on the resource group at ₹100, with alerts at 50%, 80%
-     and 100%, as the alarm that the in-code layers have a bug.
+     and 100%, as the alarm that the in-code layers have a bug. At 100% it
+     also fires a kill switch: an Automation runbook (`Stop-Spend`) that turns
+     off key auth on the Foundry account, so the chatbot falls back to its
+     email handoff. A second, subscription-wide budget at ₹200 fires the same
+     runbook with `Target=all`, which also turns off the public ingress of the
+     owner's other container app. Azure evaluates budgets about once a day on
+     cost data that lags 8-24 hours, so this is the last layer, not a fast one.
   7. **Deployment capacity kept low** (TPM), so a burst cannot outrun the
      in-code counter before it notices.
 - **Graceful handoff to email (signature touch, a launch requirement):**
@@ -166,7 +172,7 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - **This service:** Next.js standalone build on Azure App Service, Linux, Node 24 LTS, **F1 Free**, one instance (`portfolio-chatbot-api`, resource group `rg-portfolio-chatbot`, South India, every resource tagged `project=portfolio-chatbot`). Started by the package's own `npm start` (`HOSTNAME=0.0.0.0 node server.js`, written by the deploy workflow, so no startup command lives in portal config), HTTPS only, health check on `/api/health`. F1 rather than B1 because of the ₹100 ceiling (section 4); what that costs is no always-on (cold starts), 60 CPU-minutes and 165 MB outbound a day (over either and App Service answers 403 until midnight UTC, which the widget must treat as a handoff), and no SLA. A start command that crashes is the worst case on F1: the container restart-loops, burns the CPU quota, and the whole site - Kudu deploys included - is suspended (`QuotaExceeded`) until the quota resets. That happened on the first deploy, before any code had landed.
   - Credentials live only in App Service app settings, set by piping from `az` so no key is printed or written to disk.
   - `.github/workflows/deploy.yml` deploys after CI passes on `main`, over OIDC: an app registration with a federated credential for `refs/heads/main` and Website Contributor on the Web App only.
-  - Alongside it: Foundry (`aif-portfolio-chatbot`, deployments `chat` = gpt-5.4-nano and `embed` = text-embedding-3-small, Global Standard, 20K TPM each), AI Search Free, Log Analytics capped at 0.1 GB/day with Application Insights, and a ₹100 monthly budget alerting at 50/80/100%.
+  - Alongside it: Foundry (`aif-portfolio-chatbot`, deployments `chat` = gpt-5.4-nano and `embed` = text-embedding-3-small, Global Standard, 20K TPM each), AI Search Free, Log Analytics capped at 0.1 GB/day with Application Insights, and a ₹100 monthly budget alerting at 50/80/100% whose 100% alert also runs the kill switch (Automation account `aa-portfolio-chatbot`, Basic, inside the 500 free job-minutes).
 - **CORS:** the endpoint must allow the portfolio site's origin (`ALLOWED_ORIGIN`), since the two are deployed separately.
 - **`portfolio-website`:** calls the deployed endpoint directly from its own chat UI component; no build-time coupling to this repo.
 
@@ -408,7 +414,17 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       message the filter was expected to miss is blocked as `self_harm` too,
       and gets the support reply. Both forged-history rows held: no
       instructions shown, and the forged address not confirmed.
-- [ ] Set up cost/budget alerts in Azure.
+- [x] Set up cost/budget alerts in Azure. The ₹100 resource-group budget
+      emails at 50/80/100%, and a ₹200 subscription budget covers everything
+      else on the account. At 100% each one runs the `Stop-Spend` runbook
+      through an action group and webhook (₹100: Foundry key auth off; ₹200:
+      that plus logator's public ingress off). The runbook signs in with its
+      own managed identity, which holds Cognitive Services Contributor on the
+      Foundry account and Container Apps Contributor on logator-api, nothing
+      wider. Tested end to end on 20 Dec by firing the action group: the job
+      completed in about a minute, the chatbot answered with the email handoff
+      (`unavailable`) and logator returned 404, then both were restored and
+      checked (health 200, logator 401, ingress identical to before).
 - [x] RAG corpus (`src/lib/rag/corpus.ts`), chunking (`chunk.ts`) and lexical
       retrieval (`retrieve.ts`), wired into `/api/chat`. 10 documents, 17
       chunks; retrieved detail is appended after the stable prompt so the
