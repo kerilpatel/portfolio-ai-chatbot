@@ -36,6 +36,10 @@ export type Outcome =
    *  ceiling doing its job - but the one outcome worth a look the day it
    *  first appears, because it means the month's allowance ran out early. */
   | "budget_exhausted"
+  /** The visitor reached the per-conversation question cap (see
+   *  `question-cap.ts`): no model call, the email handoff. Not a failure. A
+   *  rising share says the cap is too tight, or the answers too thin. */
+  | "question_cap"
   | "upstream_error";
 
 export type RequestLog = {
@@ -49,6 +53,9 @@ export type RequestLog = {
   clientKeySource?: string;
   /** Length only - never the text itself. */
   messageChars?: number;
+  /** Which question of the conversation this was, counted from the full
+   *  history the client sent - see `question-cap.ts`. */
+  questionNumber?: number;
   /** Corpus chunks injected for this question (plan section 7). Zero means
    *  nothing was relevant enough, which is a valid outcome, not a failure. */
   retrievedChunks?: number;

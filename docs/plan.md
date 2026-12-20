@@ -217,13 +217,22 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [x] Measure one full eval run's cost and keep it within ₹20-30. Measured
       2026-12-16: ₹6.0 a run, ₹1.37 of answers and ₹4.67 of judging (the
       judge carries the ground truth, ~2.7K tokens a call).
-- [ ] Per-conversation question cap (default 8), ending in the email handoff.
+- [x] Per-conversation question cap (default 8), ending in the email handoff.
+      `src/lib/question-cap.ts`, `QUESTION_CAP` to override. Counted from the
+      whole history the client sends, not the three exchanges the model
+      sees - the trimmed window could never count past three, so
+      `parseHistory` now returns the validated, untrimmed list as well.
+      Checked before retrieval, so a capped question costs no embedding,
+      search or model call, and answered with the `question_cap` handoff
+      whether or not a cached reply exists. Every log line past validation
+      carries `questionNumber`, which is how the cap gets tuned. A client can
+      evade it by sending less history; the per-IP limit is the backstop.
 - [ ] Graceful handoff on every failure path (section 4). Server side done:
       `src/lib/handoff.ts` defines the reply, and the 429, upstream failure,
       misconfiguration, content filter, ungrounded reply and spent budget all
       return it, streams included, with status codes unchanged so 5xx alerts
-      still fire. Open: the question cap above, and the widget rendering the
-      "Email Keril" button - including for the F1 403 and network failures,
+      still fire, and the question cap now does too. Open: the widget
+      rendering the "Email Keril" button - including for the F1 403 and network failures,
       which never reach this service at all.
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`

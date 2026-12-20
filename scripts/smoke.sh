@@ -103,8 +103,26 @@ out = pathlib.Path(sys.argv[1])
 (out / "history-61.json").write_text(
     json.dumps({"message": "hi", "history": [{"role": "user", "content": "x"}] * 61})
 )
+# Mostly assistant turns, so this tests the entry limit and not the question
+# cap - fifty visitor turns would be stopped by the cap first.
 (out / "history-50.json").write_text(
-    json.dumps({"message": "hi", "history": [{"role": "user", "content": "x"}] * 50})
+    json.dumps({"message": "hi", "history": [{"role": "user", "content": "x"}]
+                + [{"role": "assistant", "content": "y"}] * 49})
+)
+# The question cap (default 8): seven exchanges make this question 8, the
+# last one answered; eight make it question 9, the first one handed off.
+def exchanges(n):
+    return [t for i in range(n) for t in (
+        {"role": "user", "content": f"Question {i}?"},
+        {"role": "assistant", "content": f"Answer {i}."})]
+(out / "question-8.json").write_text(
+    json.dumps({"message": "What is your favourite project?", "history": exchanges(7)})
+)
+(out / "question-9.json").write_text(
+    json.dumps({"message": "What is your favourite project?", "history": exchanges(8)})
+)
+(out / "question-9-stream.json").write_text(
+    json.dumps({"message": "What is your favourite project?", "history": exchanges(8), "stream": True})
 )
 (out / "stream.json").write_text(json.dumps({"message": "hi", "stream": True}))
 # The cancellation test needs a question nothing else asks. Adding the reply
@@ -582,6 +600,34 @@ check "a self-harm block is logged as filtered, by self_harm" 1 \
 # something went wrong says nothing by its absence.
 check "an ordinary reply reports finishing normally" 0 \
   "$([[ "$(grep -c '"finishReason":"stop"' "$STREAM_LOG")" -ge 1 ]] && echo 0 || echo 1)"
+
+echo
+echo "question cap"
+
+# Cost layer 3: after eight questions the bot stops calling the model and hands
+# off to email. Counted from the whole history the client sends, since the
+# model only ever sees three exchanges of it.
+QUESTION_8="$(stopped question-8.json)"
+check "question 8 is answered" 200 "$(printf '%s' "$QUESTION_8" | tail -1)"
+check "question 8 is not handed off" 0 \
+  "$(printf '%s' "$QUESTION_8" | grep -c '"handoff"')"
+QUESTION_9="$(stopped question-9.json)"
+check "question 9 answers 200" 200 "$(printf '%s' "$QUESTION_9" | tail -1)"
+check "question 9 gets the question-cap handoff" 1 \
+  "$(printf '%s' "$QUESTION_9" | grep -c '"handoff":{"reason":"question_cap"')"
+# A stream asked for past the cap gets the same JSON handoff, like every
+# other refusal - there is nothing to stream.
+QUESTION_9_STREAM="$(stopped question-9-stream.json)"
+check "a streamed question 9 gets the handoff as JSON" 1 \
+  "$(printf '%s' "$QUESTION_9_STREAM" | grep -c '"handoff":{"reason":"question_cap"')"
+sleep 1
+check "the cap is logged as question_cap, numbered" 2 \
+  "$(grep '"outcome":"question_cap"' "$STREAM_LOG" | grep -c '"questionNumber":9')"
+# Checked before retrieval and the model: nothing is spent past the cap.
+check "nothing past the cap reaches retrieval or the model" 0 \
+  "$(grep '"outcome":"question_cap"' "$STREAM_LOG" | grep -c 'vectorLookup\|promptTokens')"
+check "an answered question logs its number" 1 \
+  "$(grep -c '"outcome":"ok".*"questionNumber":8' "$STREAM_LOG")"
 
 echo
 echo "output grounding"

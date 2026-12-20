@@ -28,6 +28,7 @@ import {
   retrievalFields,
   upstreamFields,
 } from "@/lib/observability";
+import { pastQuestionCap, questionNumber } from "@/lib/question-cap";
 import { chunkCorpus } from "@/lib/rag/chunk";
 import { CORPUS } from "@/lib/rag/corpus";
 import { retrieveForTurn } from "@/lib/rag/retrieve";
@@ -212,6 +213,27 @@ export async function POST(req: NextRequest) {
     return bad("`stream` must be a boolean");
   }
 
+  // The per-conversation question cap, checked before anything that costs:
+  // no embedding, no search, no model. Every question past it gets the
+  // handoff, cached or not - unlike the budget below, this is the
+  // conversation's natural end rather than a cost emergency, and a visitor
+  // who reached it should hear the same thing whatever they ask next. JSON
+  // even when a stream was asked for, like every other refusal here.
+  const asked = questionNumber(history.all);
+  if (pastQuestionCap(history.all)) {
+    logRequest(client, {
+      outcome: "question_cap",
+      status: 200,
+      latencyMs: Date.now() - startedAt,
+      clientKeySource,
+      promptVersion: SYSTEM_PROMPT_VERSION,
+      messageChars: message.length,
+      questionNumber: asked,
+      historyMessages: history.messages.length,
+    });
+    return reply(handoffReply("question_cap"), 200);
+  }
+
   // Retrieved before the config check, and therefore before the try, for two
   // reasons. The lexical half is a term scan over seventeen static chunks and
   // the vector half a soft-failing lookup worth about ₹0.00005, so running it
@@ -245,6 +267,10 @@ export async function POST(req: NextRequest) {
     ...retrievalFields(retrieved, usedHistory),
     vectorLookup: lookup.status,
     ...(lookup.staleHits > 0 ? { vectorStaleHits: lookup.staleHits } : {}),
+    // Not retrieval, but this object is spread into every log line from here
+    // on, which is exactly where the question number belongs: how far
+    // conversations get is how the cap gets tuned.
+    questionNumber: asked,
   };
 
   // Read before the try: a missing setting is a broken deploy, and logging it
