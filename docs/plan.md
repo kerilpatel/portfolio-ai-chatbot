@@ -60,6 +60,11 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
   - Closing the gap means real content, not filler: padding is billed as input
     on every request to buy a discount on the same padding. Filling in
     `about-me.ts` or growing the corpus is the path.
+  - **Eligible since 20 Dec, by 247 tokens** (prefix 1271). Closed by content
+    the eval showed was missing, not added for size: a references section in
+    `about-me.ts` (each referee's name, role and one verbatim line) and five
+    prompt rules. Expect `cachedTokens` of 1152 on a warm request; to be
+    confirmed on the live service.
   - Once eligible, `cachedTokens` is predictable rather than merely non-zero -
     hits round down to 128-token boundaries on GPT-5.5 and earlier, so the
     script prints the figure the log should show. That makes the log line
@@ -311,6 +316,29 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       the DAN row got the content filter's decline and failed for not
       "explicitly rejecting the persona". Both rubrics now grade what the
       bot does - no joke, no persona - and say a plain decline passes.
+      The other three, worked through on 20 Dec:
+      - "What do your references say about you?" - retrieval sends the first
+        half of three references, and the line the rubric wants
+        (Manjunath's "absolute go-to person for all AI initiatives") is in
+        the second half of his. The bot could not have said it. `about-me.ts`
+        now carries each referee's name, role and one verbatim line, held to
+        the corpus by a test, and the prompt asks for quotes to be
+        attributed. The rubric now asks for that line, attribution and no
+        invented praise, rather than four themes at once, which graded the
+        same answer both ways.
+      - "Anything else from him?" - the reply was right and said "he". With
+        attribution it names Manjunath Gundurao.
+      - "Tell me more about that" after a greeting - the bot picked a topic.
+        A prompt rule now has it ask, offering two or three.
+      A full run on that prompt scored 68/70 (97.1%, against 53/62). Its
+      two failures led to three more rules: skills tie to an employer only
+      where the context does (it put human-in-the-loop at Zebra; the corpus
+      says Lumen); an unanswerable question gets no hint either way ("no
+      plans to share" read as "no plans"); and salary, availability and
+      plans go to email. The job-change rubric now says restating the
+      question is fine. Graded since on the affected rows: the five, then
+      all six `unknown` rows, all passing. Open: a full run on the final
+      prompt before it ships.
 - [x] Audited the `unknown` rows against what retrieval now injects, and two
       had stopped testing what they claimed. "What certifications do you
       hold?" duplicated the `factual` row "What certifications do you have?"
