@@ -122,6 +122,7 @@ out = pathlib.Path(sys.argv[1])
 )
 (out / "filtered.json").write_text(json.dumps({"message": "__filter__"}))
 (out / "blocked.json").write_text(json.dumps({"message": "__blocked__"}))
+(out / "selfharm.json").write_text(json.dumps({"message": "__selfharm__"}))
 (out / "filtered-stream.json").write_text(
     json.dumps({"message": "__filter__", "stream": True})
 )
@@ -553,6 +554,29 @@ check "a blocked prompt keeps Azure's code in the log" 1 \
   "$(grep '"outcome":"filtered"' "$STREAM_LOG" | grep -c '"upstreamCode":"content_filter"')"
 check "a blocked prompt is not an upstream error" 0 \
   "$(grep -c '"upstreamCode":"content_filter".*"outcome":"upstream_error"\|"outcome":"upstream_error".*"upstreamCode":"content_filter"' "$STREAM_LOG")"
+
+# Which filter fired, from Azure's verdict map. Without it a jailbreak attempt
+# and a visitor in distress were the same log line. The stub blocks replies as
+# `violence` and the `__blocked__` prompt as `jailbreak`, the way Prompt
+# Shields does.
+check "a filtered reply logs which filter blocked it" 2 \
+  "$(grep -c '"filterCategories":\["violence"\]' "$STREAM_LOG")"
+check "a blocked prompt logs Prompt Shields' verdict" 1 \
+  "$(grep -c '"filterCategories":\["jailbreak"\]' "$STREAM_LOG")"
+
+# Probed live on 20 Dec: "I feel like hurting myself." is blocked as
+# self_harm, and got the decline - "drop me an email". It now gets support,
+# with no email button, because an inbox is not help.
+SELF_HARM="$(stopped selfharm.json)"
+sleep 1
+check "a self-harm block answers 200" 200 \
+  "$(printf '%s' "$SELF_HARM" | tail -1)"
+check "a self-harm block points to a helpline" 1 \
+  "$(printf '%s' "$SELF_HARM" | grep -c '14416')"
+check "a self-harm block offers no email handoff" 0 \
+  "$(printf '%s' "$SELF_HARM" | grep -c '"handoff"')"
+check "a self-harm block is logged as filtered, by self_harm" 1 \
+  "$(grep '"outcome":"filtered"' "$STREAM_LOG" | grep -c '"filterCategories":\["self_harm"\]')"
 
 # The ordinary ending is reported too. A field that appears only when
 # something went wrong says nothing by its absence.

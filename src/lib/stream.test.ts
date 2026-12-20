@@ -183,6 +183,69 @@ describe("streamSSE finish reason", () => {
     assert.equal(stats.failed, true);
   });
 
+  // The shape Azure streams: a verdict on every chunk, `filtered: true` only
+  // on the one that stops the reply - which carries no text.
+  it("records which filter blocked, from the chunk that stopped", async () => {
+    const chunks: StreamChunk[] = [
+      {
+        choices: [
+          {
+            delta: { content: "Well" },
+            content_filter_results: {
+              protected_material_code: { detected: false, filtered: false },
+            },
+          },
+        ],
+      },
+      {
+        choices: [
+          {
+            delta: {},
+            finish_reason: "content_filter",
+            content_filter_results: { violence: { filtered: true } },
+          },
+        ],
+      },
+    ];
+    const { stats } = await collect(from(chunks));
+    assert.deepEqual(stats.filterCategories, ["violence"]);
+  });
+
+  it("leaves the categories unset when nothing was filtered", async () => {
+    const { stats } = await collect(from(text("Hello")));
+    assert.equal(stats.filterCategories, undefined);
+  });
+
+  it("asks `declined` what to say, given the categories", async () => {
+    const chunks: StreamChunk[] = [
+      {
+        choices: [
+          {
+            delta: {},
+            finish_reason: "content_filter",
+            content_filter_results: { self_harm: { filtered: true } },
+          },
+        ],
+      },
+    ];
+    let seen: readonly string[] | undefined;
+    const frames: string[] = [];
+    for await (const frame of streamSSE(
+      from(chunks),
+      newStats(),
+      FALLBACK,
+      undefined,
+      (categories) => {
+        seen = categories;
+        return { reply: "support" };
+      },
+    )) {
+      frames.push(frame);
+    }
+    assert.deepEqual(seen, ["self_harm"]);
+    assert.deepEqual(payloads(frames), [{ error: "support" }]);
+  });
+
   it("leaves the reason unset when no chunk carries one", async () => {
     const { stats } = await collect(from(text("Hello")));
     assert.equal(stats.finishReason, undefined);

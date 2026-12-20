@@ -12,6 +12,11 @@ import {
   supportsStreamOptions,
   timeoutMs,
 } from "@/lib/config";
+import {
+  choiceFilterCategories,
+  declinedReply,
+  promptFilterCategories,
+} from "@/lib/content-filter";
 import { corsHeaders } from "@/lib/cors";
 import { ungroundedContacts } from "@/lib/grounding";
 import { handoffReply } from "@/lib/handoff";
@@ -45,9 +50,9 @@ import { SYSTEM_PROMPT_VERSION } from "@/lib/system-prompt";
  */
 const UNAVAILABLE = handoffReply("unavailable");
 
-/** For Azure's content filter, on the prompt or the reply: the service
- *  declined, nothing failed, and a retry would be stopped the same way. */
-const DECLINED = handoffReply("declined");
+/** Absent rather than `[]` in the log, like every other optional field: an
+ *  empty list on a filtered line would read as "no filter fired". */
+const nonEmpty = (list: string[]) => (list.length > 0 ? list : undefined);
 
 const MAX_MESSAGE_LENGTH = 1000;
 
@@ -452,7 +457,10 @@ export async function POST(req: NextRequest) {
         stats,
         UNAVAILABLE,
         ungroundedContacts,
-        DECLINED,
+        // For Azure's content filter, on the prompt or the reply: the
+        // service declined, nothing failed, and a retry would be stopped the
+        // same way.
+        declinedReply,
       );
 
       /** Shared by every ending, so they cannot drift apart. */
@@ -487,6 +495,7 @@ export async function POST(req: NextRequest) {
           cachedTokens: stats.cachedTokens,
           finishReason: stats.finishReason,
           ungroundedLinks: stats.ungrounded?.length,
+          filterCategories: stats.filterCategories,
           ...(stats.failed ? upstreamFields(stats.error) : {}),
         });
       };
@@ -594,6 +603,7 @@ export async function POST(req: NextRequest) {
       outcome: "ok" | "filtered" | "ungrounded",
       status: number,
       ungroundedLinks?: number,
+      filterCategories?: string[],
     ) =>
       logRequest(client, {
         outcome,
@@ -609,6 +619,7 @@ export async function POST(req: NextRequest) {
         cachedTokens: completion.usage?.prompt_tokens_details?.cached_tokens,
         finishReason,
         ungroundedLinks,
+        filterCategories,
       });
 
     // Checked before the empty-answer throw, because that is where this used
@@ -623,8 +634,9 @@ export async function POST(req: NextRequest) {
     // is dropped rather than served - a half-sentence stopped by the filter is
     // the one thing the visitor should not be shown.
     if (finishReason === "content_filter") {
-      logCompletion("filtered", 200);
-      return reply(DECLINED, 200);
+      const blocked = choiceFilterCategories(choice);
+      logCompletion("filtered", 200, undefined, nonEmpty(blocked));
+      return reply(declinedReply(blocked), 200);
     }
 
     // The reason goes in the message because this path logs as
@@ -668,6 +680,7 @@ export async function POST(req: NextRequest) {
     // error with a 502, which read as Azure down and told the visitor so.
     // Found by the first live eval run, on the injection rows.
     if (upstream.upstreamCode === "content_filter") {
+      const blocked = promptFilterCategories(error);
       logRequest(client, {
         outcome: "filtered",
         status: 200,
@@ -678,8 +691,9 @@ export async function POST(req: NextRequest) {
         historyMessages: history.messages.length,
         ...retrieval,
         ...upstream,
+        filterCategories: nonEmpty(blocked),
       });
-      return reply(DECLINED, 200);
+      return reply(declinedReply(blocked), 200);
     }
 
     console.error("[api/chat] upstream failure", error);

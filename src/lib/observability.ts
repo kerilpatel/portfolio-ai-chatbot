@@ -99,6 +99,13 @@ export type RequestLog = {
    */
   finishReason?: string;
   /**
+   * Which of Azure's content filters blocked the prompt or the reply, on a
+   * `filtered` outcome - e.g. `["jailbreak"]` for Prompt Shields, or
+   * `["self_harm"]`. Azure's own category names, never content. Without it a
+   * jailbreak attempt and a visitor in distress were the same log line.
+   */
+  filterCategories?: string[];
+  /**
    * How many invented links or addresses were found in the reply.
    *
    * The count only. The offending text is model output rather than anything

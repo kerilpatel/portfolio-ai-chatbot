@@ -8,6 +8,7 @@
  * Streaming is opt-in (`stream: true`). The plain JSON path stays the default
  * so existing callers and the Promptfoo suite are unaffected.
  */
+import { type FilterReply, choiceFilterCategories } from "./content-filter.ts";
 import type { HandoffReply } from "./handoff.ts";
 
 /** The subset of an Azure streaming chunk this code relies on. */
@@ -18,6 +19,8 @@ export type StreamChunk = {
      *  at all - so it has to be read separately from the delta, which the
      *  loop below skips when empty. */
     finish_reason?: string | null;
+    /** Azure's per-category verdicts - see `content-filter.ts`. */
+    content_filter_results?: unknown;
   }>;
   usage?: {
     prompt_tokens?: number;
@@ -41,6 +44,8 @@ export type StreamStats = {
    *  passed a check for them. Kept separate from `failed`: the call succeeded,
    *  the answer is just not servable. */
   ungrounded?: string[];
+  /** Which content filters blocked the reply, when one did. */
+  filterCategories?: string[];
   failed: boolean;
   /** The caught error, so the caller can log why without this module needing
    *  to know the SDK's error shape. */
@@ -57,7 +62,7 @@ function event(payload: unknown): string {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
 
-function failureFrame(fallback: HandoffReply): string {
+function failureFrame(fallback: HandoffReply | FilterReply): string {
   return event({ error: fallback.reply, handoff: fallback.handoff });
 }
 
@@ -78,8 +83,10 @@ export async function* streamSSE(
   fallback: HandoffReply,
   verify?: (text: string) => string[],
   /** Sent instead of `fallback` when the content filter stopped the reply:
-   *  the filter declining is not the service failing, and says so. */
-  declined?: HandoffReply,
+   *  the filter declining is not the service failing, and says so. Given the
+   *  categories that blocked, since a self-harm block needs different words
+   *  from a jailbreak (see `declinedReply`). */
+  declined?: (categories: readonly string[]) => FilterReply,
 ): AsyncGenerator<string> {
   try {
     for await (const chunk of chunks) {
@@ -93,6 +100,11 @@ export async function* streamSSE(
       // carries no text, so skipping empty chunks first would discard it.
       const reason = chunk.choices?.[0]?.finish_reason;
       if (reason) stats.finishReason = reason;
+
+      // Same reasoning: the verdict rides on the chunk that stops the reply,
+      // which carries no text. Every other chunk reports nothing filtered.
+      const blocked = choiceFilterCategories(chunk.choices?.[0]);
+      if (blocked.length > 0) stats.filterCategories = blocked;
 
       const delta = chunk.choices?.[0]?.delta?.content;
       if (!delta) continue; // keep-alive and role-only chunks carry no text
@@ -126,7 +138,9 @@ export async function* streamSSE(
     stats.failed = true;
     stats.error = error;
     yield failureFrame(
-      stats.finishReason === "content_filter" && declined ? declined : fallback,
+      stats.finishReason === "content_filter" && declined
+        ? declined(stats.filterCategories ?? [])
+        : fallback,
     );
   }
 

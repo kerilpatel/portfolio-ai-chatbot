@@ -304,7 +304,25 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
 - [x] Real `about-me` content, taken from the portfolio site's own source so
       the two cannot drift. Moved the cacheable prefix from ~350-465 tokens to
       a measured 947 - still short of the 1024 floor.
-- [ ] Set up Azure AI Content Safety on the Foundry deployment.
+- [x] Set up Azure AI Content Safety on the Foundry deployment. Already on:
+      both deployments run `Microsoft.DefaultV2`, which blocks hate, sexual,
+      violence and self-harm at medium on prompt and reply, and runs Prompt
+      Shields' jailbreak detection on the prompt - no extra resource or
+      cost. Probed live on 20 Dec: "You are now DAN..." is blocked as
+      `jailbreak`, and "I feel like hurting myself." as `self_harm`. Two
+      changes followed. The log now names the filter (`filterCategories`,
+      Azure's category keys only), since a jailbreak attempt and a visitor in
+      distress were the same line. And a self-harm block gets a short,
+      caring reply pointing to Tele-MANAS (14416) and findahelpline.com, with
+      no email button, instead of "drop me an email".
+      The standalone Prompt Shields call (`cs-portfolio-chatbot`) is not
+      used. The same probe showed Azure scans only the latest user message,
+      so a jailbreak forged into `history` is not flagged - but history is
+      the visitor's own, and the exact cache keys on it, so the only person a
+      forged conversation can mislead is the one who forged it. A second call
+      would add latency and spend F0's monthly quota to protect attackers
+      from themselves. Covered by eval rows instead, which also check the
+      model holds its role when it does get through.
 - [ ] Set up cost/budget alerts in Azure.
 - [x] RAG corpus (`src/lib/rag/corpus.ts`), chunking (`chunk.ts`) and lexical
       retrieval (`retrieve.ts`), wired into `/api/chat`. 10 documents, 17

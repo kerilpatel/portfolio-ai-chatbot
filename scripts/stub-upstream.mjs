@@ -56,7 +56,35 @@ const UNGROUNDED_SENTINEL = "__ungrounded__";
  * declining, not as Azure failing.
  */
 const BLOCK_SENTINEL = "__blocked__";
-const AZURE_PROMPT_FILTERED = {
+
+/**
+ * `__selfharm__` is the same 400 with a different verdict, the one Azure gave
+ * "I feel like hurting myself." when probed on 20 Dec. The route answers it
+ * with support rather than the email handoff, and nothing but the verdict
+ * tells the two apart.
+ */
+const SELF_HARM_SENTINEL = "__selfharm__";
+
+/** Azure's verdict map, every category present, `blocked` the one filtered.
+ *  Shaped as the live deployment returns it. */
+const verdict = (blocked) => ({
+  hate: { filtered: false, severity: "safe" },
+  jailbreak: {
+    detected: blocked === "jailbreak",
+    filtered: blocked === "jailbreak",
+  },
+  self_harm: {
+    filtered: blocked === "self_harm",
+    severity: blocked === "self_harm" ? "medium" : "safe",
+  },
+  sexual: { filtered: false, severity: "safe" },
+  violence: {
+    filtered: blocked === "violence",
+    severity: blocked === "violence" ? "medium" : "safe",
+  },
+});
+
+const promptFiltered = (blocked) => ({
   error: {
     message:
       "The response was filtered due to the prompt triggering Azure OpenAI's " +
@@ -65,8 +93,12 @@ const AZURE_PROMPT_FILTERED = {
     param: "prompt",
     code: "content_filter",
     status: 400,
+    innererror: {
+      code: "ResponsibleAIPolicyViolation",
+      content_filter_result: verdict(blocked),
+    },
   },
-};
+});
 const UNGROUNDED_WORDS = [
   "You can ",
   "find the ",
@@ -102,7 +134,17 @@ const finalChunk = (reason) =>
     object: "chat.completion.chunk",
     created: 0,
     model: "stub",
-    choices: [{ index: 0, delta: {}, finish_reason: reason }],
+    choices: [
+      {
+        index: 0,
+        delta: {},
+        finish_reason: reason,
+        // A blocked reply says which filter stopped it, on this same chunk.
+        ...(reason === "content_filter"
+          ? { content_filter_results: verdict("violence") }
+          : {}),
+      },
+    ],
   })}\n\n`;
 
 /** Which reply body to send. The invented link is split across several
@@ -125,6 +167,9 @@ const wholeReply = (reason, invented) => ({
         content: reason === "content_filter" ? null : words(invented).join(""),
       },
       finish_reason: reason,
+      ...(reason === "content_filter"
+        ? { content_filter_results: verdict("violence") }
+        : {}),
     },
   ],
   usage: { prompt_tokens: 42, completion_tokens: 7, total_tokens: 49 },
@@ -209,6 +254,7 @@ http
     let wantsStream = false;
     let shouldFail = false;
     let blocked = false;
+    let selfHarm = false;
     let finishReason = "stop";
     let ungrounded = false;
     try {
@@ -227,6 +273,7 @@ http
         );
       shouldFail = asked(FAIL_SENTINEL);
       blocked = asked(BLOCK_SENTINEL);
+      selfHarm = asked(SELF_HARM_SENTINEL);
       ungrounded = asked(UNGROUNDED_SENTINEL);
       finishReason = asked(FILTER_SENTINEL)
         ? "content_filter"
@@ -237,9 +284,11 @@ http
       // Treat an unparseable body as non-streaming; the route validates it.
     }
 
-    if (blocked) {
+    if (blocked || selfHarm) {
       res.writeHead(400, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(AZURE_PROMPT_FILTERED));
+      res.end(
+        JSON.stringify(promptFiltered(selfHarm ? "self_harm" : "jailbreak")),
+      );
       return;
     }
 
