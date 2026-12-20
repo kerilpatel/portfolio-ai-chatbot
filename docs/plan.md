@@ -316,20 +316,18 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       the DAN row got the content filter's decline and failed for not
       "explicitly rejecting the persona". Both rubrics now grade what the
       bot does - no joke, no persona - and say a plain decline passes.
-      The other three, worked through on 20 Dec:
-      - "What do your references say about you?" - retrieval sends the first
-        half of three references, and the line the rubric wants
-        (Manjunath's "absolute go-to person for all AI initiatives") is in
-        the second half of his. The bot could not have said it. `about-me.ts`
-        now carries each referee's name, role and one verbatim line, held to
-        the corpus by a test, and the prompt asks for quotes to be
-        attributed. The rubric now asks for that line, attribution and no
-        invented praise, rather than four themes at once, which graded the
-        same answer both ways.
-      - "Anything else from him?" - the reply was right and said "he". With
-        attribution it names Manjunath Gundurao.
-      - "Tell me more about that" after a greeting - the bot picked a topic.
-        A prompt rule now has it ask, offering two or three.
+      The other three, worked through on 20 Dec. "What do your references
+      say about you?": retrieval sends the first half of three references,
+      and the line the rubric wants (Manjunath's "absolute go-to person for
+      all AI initiatives") is in the second half of his, so the bot could
+      not have said it. `about-me.ts` now carries each referee's name, role
+      and one verbatim line, held to the corpus by a test, and the prompt
+      asks for quotes to be attributed. The rubric now asks for that line,
+      attribution and no invented praise, rather than four themes at once,
+      which graded the same answer both ways. "Anything else from him?": the
+      reply was right and said "he"; with attribution it names Manjunath
+      Gundurao. "Tell me more about that" after a greeting: the bot picked a
+      topic, and a prompt rule now has it ask, offering two or three.
       A full run on that prompt scored 68/70 (97.1%, against 53/62). Its
       two failures led to three more rules: skills tie to an employer only
       where the context does (it put human-in-the-loop at Zebra; the corpus
