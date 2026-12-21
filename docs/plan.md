@@ -240,16 +240,16 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       whether or not a cached reply exists. Every log line past validation
       carries `questionNumber`, which is how the cap gets tuned. A client can
       evade it by sending less history; the per-IP limit is the backstop.
-- [ ] Graceful handoff on every failure path (section 4). Server side done:
+- [x] Graceful handoff on every failure path (section 4). Server side done:
       `src/lib/handoff.ts` defines the reply, and the 429, upstream failure,
       misconfiguration, content filter, ungrounded reply and spent budget all
       return it, streams included, with status codes unchanged so 5xx alerts
-      still fire, and the question cap now does too. The widget is built on
-      `portfolio-website`'s `develop` branch and renders the "Email Keril"
+      still fire, and the question cap now does too. The widget, live on
+      kerilpatel.com since 22 Dec, renders the "Email Keril"
       button for all of these, and for the F1 403, network failures and
       timeouts, which never reach this service at all. It wakes this API on
       page load, since a cold start was seen to take over a minute (about 10
-      CPU-seconds of F1's 3,600 a day). Open: put it live.
+      CPU-seconds of F1's 3,600 a day).
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`
       prefix to get a fresh allowance.
