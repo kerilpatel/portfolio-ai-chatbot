@@ -244,9 +244,12 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       `src/lib/handoff.ts` defines the reply, and the 429, upstream failure,
       misconfiguration, content filter, ungrounded reply and spent budget all
       return it, streams included, with status codes unchanged so 5xx alerts
-      still fire, and the question cap now does too. Open: the widget
-      rendering the "Email Keril" button - including for the F1 403 and network failures,
-      which never reach this service at all.
+      still fire, and the question cap now does too. The widget is built on
+      `portfolio-website`'s `develop` branch and renders the "Email Keril"
+      button for all of these, and for the F1 403, network failures and
+      timeouts, which never reach this service at all. It wakes this API on
+      page load, since a cold start was seen to take over a minute (about 10
+      CPU-seconds of F1's 3,600 a day). Open: put it live.
 - [x] Rate limiting now keys on the entry a trusted proxy appended, counting
       in from the right, so a caller cannot rotate a spoofed `x-forwarded-for`
       prefix to get a fresh allowance.
