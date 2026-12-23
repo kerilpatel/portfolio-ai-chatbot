@@ -269,6 +269,37 @@ check "allowed origin gets ACAO"       1 "$ALLOWED"
 check "refused origin gets no ACAO"    0 "$REFUSED"
 
 echo
+echo "feedback"
+# The id a 👍/👎 refers to comes back on every chat response, even this
+# unconfigured one, and is the same id the request's log line carries.
+RID="$(curl -s -o /dev/null -D - -X POST "${BASE}/api/chat" -H "X-Forwarded-For: $(client)" \
+  -H 'Content-Type: application/json' -d '{"message":"hi"}' \
+  | tr -d '\r' | awk -F': ' 'tolower($1)=="x-request-id"{print $2}')"
+check "a chat response carries a request id" 1 \
+  "$(printf '%s' "$RID" | grep -cE '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')"
+sleep 0.3
+check "the chat log line carries the same id" 1 \
+  "$(grep -c "\"requestId\":\"$RID\"" "$LOG")"
+# Bodies built with printf from single-quoted templates: escaped quotes inside
+# a nested substitution are exactly the shell-built JSON the fixtures note
+# warns about, and they sent a mangled body here the first time.
+rating() { printf '{"requestId":"%s","rating":"%s"%s}' "$1" "$2" "${3:-}"; }
+feedback() { # feedback <body>
+  status POST /api/feedback -H 'Content-Type: application/json' -d "$1"
+}
+check "a rating is accepted" 204 "$(feedback "$(rating "$RID" down)")"
+sleep 0.3
+check "the rating is logged against the reply" 1 \
+  "$(grep '"event":"chat_feedback"' "$LOG" | grep -c "$(rating "$RID" down | tr -d '{}')")"
+check "a rating with free text is rejected" 400 \
+  "$(feedback "$(rating "$RID" up ',"comment":"x"')")"
+check "a rating of no real reply is rejected" 400 "$(feedback "$(rating hello up)")"
+check "a rating sent as text/plain is refused" 415 \
+  "$(status POST /api/feedback -H 'Content-Type: text/plain' -d '{}')"
+check "an oversized rating is refused" 413 \
+  "$(feedback "$(rating "$RID" up ",\"x\":\"$(printf 'a%.0s' {1..400})\"")")"
+check "the rating preflight answers" 204 "$(status OPTIONS /api/feedback)"
+
 echo "rate limiting"
 RL_CLIENT="203.0.113.77"
 for _ in $(seq 1 20); do
