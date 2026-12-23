@@ -308,6 +308,29 @@ the `200` is already sent, a failure partway through arrives in-band as a
 `data: {"error":"..."}` frame rather than a status code. Omitting the field
 keeps the plain JSON response.
 
+Every chat response carries `X-Request-Id`, the same id its log line
+carries. `POST /api/feedback` with `{ "requestId": "...", "rating": "up" |
+"down" }` records a 👍/👎 for that reply and answers `204`. The body accepts
+those two fields only, with the id in `randomUUID()` form, so no free text
+can reach the log. It is capped at 256 bytes and has its own rate-limit
+bucket, so rating answers never uses up a visitor's questions. The rating is
+logged as `chat_feedback`, and joining it to `chat_request` on `requestId`
+gives the rated reply's outcome, chunks and prompt version:
+
+```kusto
+let lines = AppServiceConsoleLogs
+| where TimeGenerated > ago(30d)
+| extend r = parse_json(ResultDescription)
+| extend event = tostring(r.event), id = tostring(r.requestId);
+lines
+| where event == "chat_feedback"
+| project id, rating = tostring(r.rating)
+| join kind=leftouter (lines
+    | where event == "chat_request"
+    | project id, outcome = tostring(r.outcome)) on id
+| summarize votes = count() by rating, outcome
+```
+
 `GET /api/health` returns `{ status, promptVersion, configured, missing,
 invalid, apiSurface, streamUsage, cachedReplies, uptimeSeconds }` for a
 deployment probe.

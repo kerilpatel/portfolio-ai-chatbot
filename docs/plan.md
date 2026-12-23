@@ -216,6 +216,12 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       `scripts/stub-upstream.mjs`, so the route's own stream handling - delta
       frames, the `[DONE]` terminator, the `ok` ending and the
       `client_closed` ending - is asserted rather than checked by hand.
+- [x] 👍/👎 on each reply (23 Dec), still metadata-only. Chat responses
+      carry `X-Request-Id`, also on their log line; `POST /api/feedback`
+      takes only that id and the rating and logs `chat_feedback`, so ratings
+      join to the reply's outcome, retrieved chunks and prompt version
+      without storing what anyone asked. No free-text field, on purpose:
+      that would be the content-sampling decision below by the back door.
 - [ ] Decide whether to sample conversation content for online eval - the log
       is metadata-only today, and content sampling is a privacy tradeoff.
 - [ ] Move rate limiting to shared storage if this ever runs on >1 instance.
