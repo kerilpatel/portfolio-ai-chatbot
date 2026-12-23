@@ -222,6 +222,19 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       join to the reply's outcome, retrieved chunks and prompt version
       without storing what anyone asked. No free-text field, on purpose:
       that would be the content-sampling decision below by the back door.
+- [x] Light load test of the live rate limiter (24 Dec). One warm-up
+      question, then 29 concurrent copies of it, each with a different
+      spoofed `X-Forwarded-For`: exactly 20 requests were allowed in the
+      window (4 earlier browser checks, the warm-up and 15 of the burst), and
+      the other 14 got the `rate_limited` handoff with `Retry-After` near 875 s
+      and remaining 0. No spoofed prefix got a fresh allowance, nothing
+      returned 5xx, and the burst was answered from the exact cache in 0.6 s
+      p50 and 0.7 s p95. 50 concurrent `/api/health` calls all returned 200.
+- [x] Final end-to-end check on the live site (24 Dec), desktop (1440×900)
+      and phone (390×844): teaser, a real answer with 👍/👎, a jailbreak
+      attempt answered with the `declined` handoff and no thumbs, and the
+      phone menu on screen. Not covered: a physical phone's keyboard and
+      mail app.
 - [ ] Decide whether to sample conversation content for online eval - the log
       is metadata-only today, and content sampling is a privacy tradeoff.
 - [ ] Move rate limiting to shared storage if this ever runs on >1 instance.
