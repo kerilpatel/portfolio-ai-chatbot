@@ -121,13 +121,12 @@ stays 0, which looks exactly like a fault at Azure's end. The route used to
 build the array inline, where no test could see it - the same arrangement that
 let a regression in the retrieval-history rule pass the whole suite.
 
-Currently **not eligible** - the prefix is 947 tokens, 77 short - so
-`cachedTokens` reads 0, and that is expected rather than a bug. The earlier
-character-ratio estimate said 1002-1335 and called it borderline; the ratio
-assumed 3-4 characters per token where this prose runs 4.23. Once the prefix
-clears the floor the script prints the `cachedTokens` figure a warm request
-should log, which is lower than the prefix on GPT-5.5 and earlier because
-hits round down to 128-token boundaries.
+Currently **eligible**: the stable prefix is 1308 tokens (prompt version
+`9a37bb9460e3`), 284 over the floor, so a warm request should log
+`cachedTokens` of 1280, since hits round down to 128-token boundaries on
+GPT-5.5 and earlier. It crossed the floor on 20 Dec, when the references
+went into `about-me.ts`, not through padding. Before that it was 947 tokens
+and `cachedTokens` read 0, which was expected rather than a bug.
 
 ## Retrieval metrics
 
