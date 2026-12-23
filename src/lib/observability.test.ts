@@ -3,6 +3,7 @@ import { describe, it, mock } from "node:test";
 
 import {
   hashClientKey,
+  logFeedback,
   logRequest,
   retrievalFields,
   upstreamFields,
@@ -94,6 +95,26 @@ describe("logRequest", () => {
     );
     assert.equal(entry.promptTokens, 500);
     assert.equal(entry.cachedTokens, 448);
+  });
+});
+
+describe("logFeedback", () => {
+  it("logs the rating and the reply's id, with the client hashed", () => {
+    const lines: string[] = [];
+    const spy = mock.method(console, "log", (line: string) => {
+      lines.push(line);
+    });
+    try {
+      logFeedback("1.2.3.4", { requestId: "r-1", rating: "down" });
+    } finally {
+      spy.mock.restore();
+    }
+    assert.deepEqual(JSON.parse(lines[0]), {
+      event: "chat_feedback",
+      client: hashClientKey("1.2.3.4"),
+      requestId: "r-1",
+      rating: "down",
+    });
   });
 });
 

@@ -43,8 +43,8 @@ export type Outcome =
   | "upstream_error";
 
 export type RequestLog = {
-  /** Also sent to the client as `X-Request-Id`, so anything the client
-   *  reports about a reply can be joined to it. */
+  /** Also sent to the client as `X-Request-Id`, so a 👍/👎 rating
+   *  (`chat_feedback`) can be joined to the answer it rates. */
   requestId?: string;
   outcome: Outcome;
   status: number;
@@ -208,6 +208,26 @@ export function logRequest(client: string, entry: RequestLog): void {
       event: "chat_request",
       client: hashClientKey(client),
       ...defined,
+    }),
+  );
+}
+
+export type FeedbackRating = "up" | "down";
+
+/**
+ * One line per 👍/👎. Like `chat_request`, metadata only: the rating and the
+ * id of the answer it rates, never the question or the reply. Joining on
+ * `requestId` gives the rated answer's outcome, chunks and prompt version.
+ */
+export function logFeedback(
+  client: string,
+  entry: { requestId: string; rating: FeedbackRating },
+): void {
+  console.log(
+    JSON.stringify({
+      event: "chat_feedback",
+      client: hashClientKey(client),
+      ...entry,
     }),
   );
 }
