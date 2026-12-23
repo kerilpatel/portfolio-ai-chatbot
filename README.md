@@ -486,6 +486,37 @@ first filed the blocked stream as `upstream_error`, reproducing on one path the
 exact misdiagnosis being removed from the other. When a reason explains the
 emptiness, the reason wins.
 
+## Monitoring
+
+Every request writes one JSON line (`chat_request`, see
+`src/lib/observability.ts`). A diagnostic setting sends the App Service
+console output to the `log-portfolio-chatbot` workspace, which keeps it for
+30 days under a 0.1 GB/day cap. For example, outcomes and latency over the
+last week:
+
+```kusto
+AppServiceConsoleLogs
+| where TimeGenerated > ago(7d) and ResultDescription has "chat_request"
+| extend r = parse_json(ResultDescription)
+| summarize requests = count(), p50 = percentile(toint(r.latencyMs), 50),
+    p95 = percentile(toint(r.latencyMs), 95) by outcome = tostring(r.outcome)
+```
+
+Alerts email the owner through the `ag-email-keril` action group. All of
+them use standard metrics or resource health, which stay inside Azure
+Monitor's free allowance:
+
+| Alert                        | Fires when                                   | Usually means                                |
+| ---------------------------- | -------------------------------------------- | -------------------------------------------- |
+| `alert-chatbot-5xx`          | 3+ 5xx responses in 15 minutes               | Upstream or config failure                   |
+| `alert-chatbot-quota-403`    | 5+ 403s in 15 minutes                        | F1's daily CPU quota is spent                |
+| `alert-chatbot-slow`         | Average response time over 20 s for an hour  | Slow upstream, or cold starts on every visit |
+| `alert-chatbot-tokens-daily` | Over 1M model tokens in 24 hours (about ₹22) | Abuse, or an eval run bigger than usual      |
+| `alert-chatbot-health`       | The web app's resource health changes        | An Azure-side outage                         |
+
+The spend limits themselves are separate: the in-code monthly cap, and the
+budgets that run the kill switch (see `docs/plan.md`, section 4).
+
 ## Status
 
 Walking skeleton: a real Azure OpenAI call, grounded in `src/lib/about-me.ts`

@@ -428,6 +428,18 @@ No npm package is published between them - the boundary is HTTP. A client wrappe
       completed in about a minute, the chatbot answered with the email handoff
       (`unavailable`) and logator returned 404, then both were restored and
       checked (health 200, logator 401, ingress identical to before).
+- [x] Alerts and log export (23 Dec). Request logs now reach
+      `log-portfolio-chatbot` through a diagnostic setting on the web app
+      (`AppServiceConsoleLogs` only), and five alerts email the owner: 3+ 5xx
+      in 15 minutes, 5+ 403s in 15 minutes (F1's quota page), average
+      response time over 20 s for an hour, over 1M model tokens in a day, and
+      resource health. Thresholds come from the week before: about 40K
+      tokens on a normal day and 825K on the heaviest eval day, no 5xx or 403,
+      and an hourly average under 1 s apart from one cold start (11 s). All
+      are standard-metric or activity-log rules inside Azure Monitor's free
+      allowance, so ₹0. The action group's test-notification call rejected
+      the email receiver ("no valid receivers"), so delivery was not tested
+      that way.
 - [x] RAG corpus (`src/lib/rag/corpus.ts`), chunking (`chunk.ts`) and lexical
       retrieval (`retrieve.ts`), wired into `/api/chat`. 10 documents, 17
       chunks; retrieved detail is appended after the stable prompt so the
