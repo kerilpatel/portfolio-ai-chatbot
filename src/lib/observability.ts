@@ -43,6 +43,9 @@ export type Outcome =
   | "upstream_error";
 
 export type RequestLog = {
+  /** Also sent to the client as `X-Request-Id`, so anything the client
+   *  reports about a reply can be joined to it. */
+  requestId?: string;
   outcome: Outcome;
   status: number;
   latencyMs: number;

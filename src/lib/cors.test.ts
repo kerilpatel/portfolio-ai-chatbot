@@ -46,6 +46,7 @@ describe("cors", () => {
       "X-RateLimit-Limit",
       "X-RateLimit-Remaining",
       "X-RateLimit-Reset",
+      "X-Request-Id",
     ]) {
       assert.ok(exposed.includes(header), `should expose ${header}`);
     }

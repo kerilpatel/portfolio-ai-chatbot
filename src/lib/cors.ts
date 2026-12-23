@@ -33,9 +33,10 @@ export function corsHeaders(origin: string | null): Record<string, string> {
     headers["Access-Control-Allow-Headers"] = "Content-Type";
     headers["Access-Control-Max-Age"] = "86400";
     // None of these are CORS-safelisted, so without this the chat UI receives
-    // them but cannot read them - no countdown, no remaining-questions hint.
+    // them but cannot read them - no countdown, no remaining-questions hint,
+    // and no request id to point back at a reply.
     headers["Access-Control-Expose-Headers"] =
-      "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset";
+      "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, X-Request-Id";
   }
 
   return headers;

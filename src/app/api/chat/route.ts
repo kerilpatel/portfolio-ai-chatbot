@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { randomUUID } from "node:crypto";
 import { AzureOpenAI, OpenAI } from "openai";
 
 import { readBoundedText } from "@/lib/body";
@@ -107,6 +108,11 @@ export async function OPTIONS(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const startedAt = Date.now();
   const { key: client, source: clientKeySource } = identifyClient(req.headers);
+  const requestId = randomUUID();
+  /** Every exit point logs exactly once - see plan section 7 - and every
+   *  line carries the id the client can rate the answer by. */
+  const log = (entry: RequestLog) =>
+    logRequest(client, { requestId, ...entry });
 
   // Checked before the body is even read, so malformed spam still counts.
   const limit = checkRateLimit(client);
@@ -116,14 +122,14 @@ export async function POST(req: NextRequest) {
   const cors = {
     ...corsHeaders(req.headers.get("origin")),
     ...rateLimitHeaders(limit),
+    "X-Request-Id": requestId,
   };
 
   const reply = (body: unknown, status: number) =>
     NextResponse.json(body, { status, headers: cors });
 
-  /** Every exit point logs exactly once - see plan section 7. */
   const bad = (error: string) => {
-    logRequest(client, {
+    log({
       outcome: "bad_request",
       status: 400,
       latencyMs: Date.now() - startedAt,
@@ -133,7 +139,7 @@ export async function POST(req: NextRequest) {
   };
 
   if (!limit.allowed) {
-    logRequest(client, {
+    log({
       outcome: "rate_limited",
       status: 429,
       latencyMs: Date.now() - startedAt,
@@ -146,7 +152,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!isJsonRequest(req.headers.get("content-type"))) {
-    logRequest(client, {
+    log({
       outcome: "bad_request",
       status: 415,
       latencyMs: Date.now() - startedAt,
@@ -159,7 +165,7 @@ export async function POST(req: NextRequest) {
   // enforcement - a chunked request sends no Content-Length at all.
   const declaredLength = Number(req.headers.get("content-length"));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    logRequest(client, {
+    log({
       outcome: "bad_request",
       status: 413,
       latencyMs: Date.now() - startedAt,
@@ -175,7 +181,7 @@ export async function POST(req: NextRequest) {
   // client controls and may omit.
   const body = await readBoundedText(req.body, MAX_BODY_BYTES);
   if (!body.ok) {
-    logRequest(client, {
+    log({
       outcome: "bad_request",
       status: 413,
       latencyMs: Date.now() - startedAt,
@@ -226,7 +232,7 @@ export async function POST(req: NextRequest) {
   // even when a stream was asked for, like every other refusal here.
   const asked = questionNumber(history.all);
   if (pastQuestionCap(history.all)) {
-    logRequest(client, {
+    log({
       outcome: "question_cap",
       status: 200,
       latencyMs: Date.now() - startedAt,
@@ -288,7 +294,7 @@ export async function POST(req: NextRequest) {
       `missing: [${azureEnv.missing.join(", ")}]`,
       `invalid: [${azureEnv.invalid.join(", ")}]`,
     );
-    logRequest(client, {
+    log({
       outcome: "misconfigured",
       status: 502,
       latencyMs: Date.now() - startedAt,
@@ -365,7 +371,7 @@ export async function POST(req: NextRequest) {
   };
 
   if (cached) {
-    logRequest(client, {
+    log({
       outcome: "ok",
       status: 200,
       latencyMs: Date.now() - startedAt,
@@ -416,7 +422,7 @@ export async function POST(req: NextRequest) {
   // asked for, like every other refusal here - the client already has to read
   // the content type to handle a 429 or a 400.
   if (budgetExhausted()) {
-    logRequest(client, {
+    log({
       outcome: "budget_exhausted",
       status: 200,
       latencyMs: Date.now() - startedAt,
@@ -515,7 +521,7 @@ export async function POST(req: NextRequest) {
               }
             : undefined,
         );
-        logRequest(client, {
+        log({
           outcome,
           status: 200,
           latencyMs: Date.now() - startedAt,
@@ -639,7 +645,7 @@ export async function POST(req: NextRequest) {
       ungroundedLinks?: number,
       filterCategories?: string[],
     ) =>
-      logRequest(client, {
+      log({
         outcome,
         status,
         latencyMs: Date.now() - startedAt,
@@ -715,7 +721,7 @@ export async function POST(req: NextRequest) {
     // Found by the first live eval run, on the injection rows.
     if (upstream.upstreamCode === "content_filter") {
       const blocked = promptFilterCategories(error);
-      logRequest(client, {
+      log({
         outcome: "filtered",
         status: 200,
         latencyMs: Date.now() - startedAt,
@@ -731,7 +737,7 @@ export async function POST(req: NextRequest) {
     }
 
     console.error("[api/chat] upstream failure", error);
-    logRequest(client, {
+    log({
       outcome: "upstream_error",
       status: 502,
       latencyMs: Date.now() - startedAt,
