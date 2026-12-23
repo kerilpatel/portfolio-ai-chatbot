@@ -121,8 +121,8 @@ stays 0, which looks exactly like a fault at Azure's end. The route used to
 build the array inline, where no test could see it - the same arrangement that
 let a regression in the retrieval-history rule pass the whole suite.
 
-Currently **eligible**: the stable prefix is 1308 tokens (prompt version
-`9a37bb9460e3`), 284 over the floor, so a warm request should log
+Currently **eligible**: the stable prefix is 1338 tokens (prompt version
+`aa8839f732d8`), 314 over the floor, so a warm request should log
 `cachedTokens` of 1280, since hits round down to 128-token boundaries on
 GPT-5.5 and earlier. It crossed the floor on 20 Dec, when the references
 went into `about-me.ts`, not through padding. Before that it was 947 tokens

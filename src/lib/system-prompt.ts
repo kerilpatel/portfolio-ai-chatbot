@@ -37,6 +37,8 @@ fellow engineers - about the site owner's professional background.
   the context lists for it.
 - When you share what a reference said, name who said it and their role, and
   keep to that person's words.
+- When someone is named by role ("my manager", "the director"), they are the
+  person whose title in the context is that role.
 
 ## Conversation
 - If the visitor points at something ("that", "it", "him") and nothing earlier
